@@ -1,0 +1,722 @@
+//! Pack updates. Each pack can have sources in `<config>/sources.json`:
+//!
+//!   goverlay  — a build GOverlay already downloaded (OptiScaler edge/stable)
+//!   github    — the newest release of a GitHub repo, one asset picked by name
+//!   gitlab    — the newest release of a gitlab.com project (generic-package
+//!               assets carry their SHA-256 in GitLab's package registry)
+//!
+//! Sources marked `raw` are inputs for `kitbash nr assemble` (an installer
+//! package, not a game-folder layout): they are downloaded and checked, never
+//! imported as a pack.
+//!
+//! Update rule: a source's newest release counts as an update only when its
+//! version is *newer* than the active one, compared part by part (numbers as
+//! numbers, see [`version_cmp`]); a pack with no active version always has one.
+//! An older or equal release upstream is listed but not offered as an update.
+//!
+//! Downloads ([`download`]) stream into a temporary file in the download
+//! folder, are checked against the size and SHA-256 the host publishes (when
+//! it publishes them), and only then renamed to their final name, so a
+//! half-finished or damaged file is never used. An interrupted download starts
+//! over. Packs are then unpacked and imported as a new version; games move to
+//! it with Sync, except games pinned to their version.
+
+use crate::{install, log, optiscaler, paths, store};
+use anyhow::{bail, ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Source {
+    pub pack: String,
+    /// goverlay | github
+    pub kind: String,
+    /// goverlay: edge | stable
+    #[serde(default)]
+    pub channel: Option<String>,
+    /// github: owner/repo; gitlab: group/project on gitlab.com
+    #[serde(default)]
+    pub repo: Option<String>,
+    /// github: the asset whose name contains this (case-insensitive)
+    #[serde(default)]
+    pub asset: Option<String>,
+    #[serde(default)]
+    pub prerelease: bool,
+    /// Loader file for the imported pack (see `proxy`).
+    #[serde(default)]
+    pub loader: Option<String>,
+    /// Download only (an input for `kitbash nr assemble`), never import.
+    #[serde(default)]
+    pub raw: bool,
+}
+
+pub fn default_sources() -> Vec<Source> {
+    vec![
+        Source {
+            pack: optiscaler::PACK_ID.into(),
+            kind: "goverlay".into(),
+            channel: Some("edge".into()),
+            repo: None,
+            asset: None,
+            prerelease: false,
+            loader: Some(optiscaler::LOADER.into()),
+            raw: false,
+        },
+        Source {
+            pack: optiscaler::PACK_ID.into(),
+            kind: "github".into(),
+            channel: None,
+            repo: Some("optiscaler/OptiScaler".into()),
+            asset: Some(".7z".into()),
+            prerelease: false,
+            loader: Some(optiscaler::LOADER.into()),
+            raw: false,
+        },
+        // NR pack input for `kitbash nr assemble` (downloaded, never imported as-is):
+        // mochizuki0323's DLSSNR-AMD Linux package, MIT, official GitLab release
+        Source {
+            pack: "dlssnr-amd-package".into(),
+            kind: "gitlab".into(),
+            channel: None,
+            repo: Some("mochizuki0323/DLSSNR-AMD".into()),
+            asset: Some("Vulkan-Linux-".into()),
+            prerelease: false,
+            loader: None,
+            raw: true,
+        },
+        // TheAutomatic's OpenRR-ASI release zip, fetched from its official GitHub release onto the
+        // user's machine only (never bundled or redistributed by kitbash). Its own code and binaries
+        // are PolyForm Noncommercial 1.0.0 (upstream OpenRR and DLSSNR-AMD parts are MIT):
+        // personal, noncommercial use only. See CREDITS.md for its required notices.
+        Source {
+            pack: "openrr-asi-package".into(),
+            kind: "github".into(),
+            channel: None,
+            repo: Some("TheAutomatic/OpenRR-ASI".into()),
+            asset: Some("-OptiScaler.zip".into()),
+            prerelease: false,
+            loader: None,
+            raw: true,
+        },
+        // Official OptiScaler v10 nightlies (GPL-3.0, every one is a GitHub prerelease): `nr assemble --optiscaler`
+        Source {
+            pack: "optiscaler-nightly-package".into(),
+            kind: "github".into(),
+            channel: None,
+            repo: Some("optiscaler/OptiScaler-nightly".into()),
+            asset: Some(".7z".into()),
+            prerelease: true,
+            loader: None,
+            raw: true,
+        },
+    ]
+}
+
+/// The raw (download-only) sources, for `kitbash nr fetch`. With `pre`, prereleases count too
+/// (OpenRR-ASI publishes many of its builds as prereleases).
+pub fn raw_sources(pre: bool) -> Vec<Source> {
+    let mut v: Vec<Source> = sources().into_iter().filter(|s| s.raw).collect();
+    // a sources.json written before the nightly source existed still gets it
+    if !v.iter().any(|s| s.pack == "optiscaler-nightly-package") {
+        v.extend(default_sources().into_iter().filter(|s| s.pack == "optiscaler-nightly-package"));
+    }
+    for s in &mut v {
+        s.prerelease |= pre;
+    }
+    v
+}
+
+/// Check the given sources (see [`check`]).
+pub fn check_sources(srcs: &[Source]) -> (Vec<Available>, Vec<String>) {
+    let mut ok = Vec::new();
+    let mut errs = Vec::new();
+    for s in srcs {
+        match check_one(s) {
+            Ok(Some(a)) => ok.push(a),
+            Ok(None) => {}
+            Err(e) => errs.push(format!("{} ({}): {e:#}", s.pack, s.kind)),
+        }
+    }
+    (ok, errs)
+}
+
+/// (version, asset URL, SHA-256, size, released at, release page) of a GitLab release asset.
+type GitlabAsset = (String, String, Option<String>, Option<u64>, Option<String>, Option<String>);
+
+/// The newest gitlab.com release of `project` with an asset whose name contains `want`
+/// (and, for the Linux packages, `x86_64` over `i686`).
+fn check_gitlab(project: &str, want: &str) -> Result<Option<GitlabAsset>> {
+    let enc = project.replace('/', "%2F");
+    let rels = get_json(&format!("https://gitlab.com/api/v4/projects/{enc}/releases?per_page=5"))?;
+    let Some(rel) = rels.as_array().and_then(|a| a.iter().find(|r| !r["upcoming_release"].as_bool().unwrap_or(false))) else {
+        return Ok(None);
+    };
+    let want = want.to_lowercase();
+    let links = rel["assets"]["links"].as_array().cloned().unwrap_or_default();
+    let mut hits: Vec<&serde_json::Value> = links.iter().filter(|l| l["name"].as_str().is_some_and(|n| n.to_lowercase().contains(&want))).collect();
+    hits.sort_by_key(|l| !l["name"].as_str().unwrap_or("").contains("x86_64"));
+    let link = hits.first().with_context(|| format!("{project} {}: no asset matching '{want}'", rel["tag_name"]))?;
+    let url = link["url"].as_str().context("asset without url")?.to_string();
+    let (sha, size) = gitlab_package_digest(&url).unwrap_or((None, None));
+    Ok(Some((
+        store_version(rel["tag_name"].as_str().unwrap_or("unknown")),
+        url,
+        sha,
+        size,
+        rel["released_at"].as_str().map(String::from),
+        rel["_links"]["self"].as_str().map(String::from),
+    )))
+}
+
+/// SHA-256 and size of a generic-package file, from GitLab's package registry.
+/// `url` = https://gitlab.com/api/v4/projects/<id>/packages/generic/<name>/<version>/<file>
+fn gitlab_package_digest(url: &str) -> Result<(Option<String>, Option<u64>)> {
+    let (pid, name, ver, file) = parse_generic_url(url).context("not a generic-package url")?;
+    let pkgs = get_json(&format!("https://gitlab.com/api/v4/projects/{pid}/packages?package_name={name}&package_version={ver}"))?;
+    let id = pkgs.as_array().and_then(|a| a.first()).and_then(|p| p["id"].as_u64()).context("package not found")?;
+    let files = get_json(&format!("https://gitlab.com/api/v4/projects/{pid}/packages/{id}/package_files?per_page=100"))?;
+    let f = files.as_array().and_then(|a| a.iter().find(|f| f["file_name"].as_str() == Some(file.as_str()))).context("file not in package")?;
+    Ok((f["file_sha256"].as_str().map(String::from), f["size"].as_u64()))
+}
+
+fn parse_generic_url(url: &str) -> Option<(String, String, String, String)> {
+    let rest = url.split("/api/v4/projects/").nth(1)?;
+    let mut it = rest.split('/');
+    let pid = it.next()?.to_string();
+    (it.next()? == "packages" && it.next()? == "generic").then_some(())?;
+    let (name, ver, file) = (it.next()?.to_string(), it.next()?.to_string(), it.next()?.to_string());
+    (it.next().is_none() && pid.chars().all(|c| c.is_ascii_digit())).then_some((pid, name, ver, file))
+}
+
+fn sources_path() -> PathBuf {
+    paths::config_dir().join("sources.json")
+}
+
+pub fn sources() -> Vec<Source> {
+    std::fs::read_to_string(sources_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(default_sources)
+}
+
+pub fn save_sources(s: &[Source]) -> Result<()> {
+    install::write_atomic(&sources_path(), serde_json::to_string_pretty(s)?.as_bytes())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Available {
+    pub pack: String,
+    pub source: String,
+    pub active: Option<String>,
+    pub version: String,
+    /// Already in the store (then "fetch" only activates it).
+    pub in_store: bool,
+    /// The release is newer than the active version (see [`version_cmp`]).
+    pub newer: bool,
+    pub url: Option<String>,
+    pub sha256: Option<String>,
+    pub size: Option<u64>,
+    pub published: Option<String>,
+    pub notes_url: Option<String>,
+}
+
+fn store_version(v: &str) -> String {
+    v.trim_start_matches('v').chars().map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '-' }).collect()
+}
+
+/// Compare two version labels part by part: split at `.`, `-`, `_` and `+`,
+/// and at every switch between digits and letters; number parts compare as
+/// numbers, other parts as lowercase text, a number sorts after text, and a
+/// label that runs out of parts first is the older one. A leading `v` is
+/// ignored. "0.10.0" > "0.9.5", "nightly-20261203" > "nightly-20261127",
+/// "0.1.7.1plus6" > "0.1.7.1plus3".
+pub fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    fn parts(v: &str) -> Vec<String> {
+        let v = v.trim().trim_start_matches(['v', 'V']);
+        let mut out: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        for c in v.chars() {
+            if ".-_+".contains(c) {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            } else {
+                if cur.chars().last().is_some_and(|l| l.is_ascii_digit() != c.is_ascii_digit()) {
+                    out.push(std::mem::take(&mut cur));
+                }
+                cur.push(c.to_ascii_lowercase());
+            }
+        }
+        if !cur.is_empty() {
+            out.push(cur);
+        }
+        out
+    }
+    use std::cmp::Ordering;
+    let (pa, pb) = (parts(a), parts(b));
+    for (x, y) in pa.iter().zip(&pb) {
+        let o = match (x.parse::<u64>(), y.parse::<u64>()) {
+            (Ok(m), Ok(n)) => m.cmp(&n),
+            (Ok(_), Err(_)) => Ordering::Greater,
+            (Err(_), Ok(_)) => Ordering::Less,
+            (Err(_), Err(_)) => x.cmp(y),
+        };
+        if o != Ordering::Equal {
+            return o;
+        }
+    }
+    pa.len().cmp(&pb.len())
+}
+
+/// The HTTP client: HTTPS only (also for every redirect, so a redirect can't
+/// downgrade to plain HTTP), 15 seconds to connect, 2 minutes of silence before
+/// a read gives up. No limit on the whole transfer, so big files on slow lines
+/// finish.
+fn http(https_only: bool) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .https_only(https_only)
+        .timeout_connect(std::time::Duration::from_secs(15))
+        .timeout_read(std::time::Duration::from_secs(120))
+        .user_agent(concat!("kitbash/", env!("CARGO_PKG_VERSION")))
+        .build()
+}
+
+/// Largest download accepted when the source doesn't say how big the file is.
+const MAX_UNSIZED: u64 = 4 << 30;
+
+/// GET `url` (https:// only); HTTP errors become "URL: HTTP 404"-style messages.
+fn get(url: &str) -> Result<ureq::Response> {
+    ensure!(url.starts_with("https://"), "{url}: only https:// downloads are allowed");
+    get_with(&http(true), url)
+}
+
+fn get_with(agent: &ureq::Agent, url: &str) -> Result<ureq::Response> {
+    agent.get(url).call().map_err(|e| match e {
+        ureq::Error::Status(code, _) => anyhow::anyhow!("{url}: HTTP {code}"),
+        ureq::Error::Transport(t) => anyhow::anyhow!("{url}: {t}"),
+    })
+}
+
+/// GET `url` and parse the reply as JSON.
+pub(crate) fn get_json(url: &str) -> Result<serde_json::Value> {
+    get(url)?.into_json().with_context(|| format!("{url}: the reply is not JSON"))
+}
+
+/// Download `url` into `<cache>/downloads/<file name>` and return that path.
+///
+/// The body is streamed into a temporary file in the same folder while its
+/// SHA-256 is computed. When `size` or `sha256` is given, the result must
+/// match, or the temporary file is deleted and nothing is kept. Only a
+/// complete, checked file is renamed into place (an atomic rename within one
+/// folder). A file already there with the expected SHA-256 is reused.
+pub(crate) fn download(url: &str, sha256: Option<&str>, size: Option<u64>) -> Result<PathBuf> {
+    ensure!(url.starts_with("https://"), "{url}: only https:// downloads are allowed");
+    download_with(&http(true), url, sha256, size)
+}
+
+/// Delete temporary download files (`.<name>.<pid>.tmp`) older than a day that
+/// an earlier, killed run left behind.
+fn sweep_stale_tmp(dir: &Path) {
+    let day = std::time::Duration::from_secs(24 * 3600);
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().to_string();
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > day);
+        if n.starts_with('.') && n.ends_with(".tmp") && old {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+fn download_with(agent: &ureq::Agent, url: &str, sha256: Option<&str>, size: Option<u64>) -> Result<PathBuf> {
+    use sha2::{Digest, Sha256};
+    use std::io::{Read, Write};
+    let name: String = url
+        .split(['?', '#'])
+        .next()
+        .and_then(|u| u.rsplit('/').next())
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !matches!(c, '/' | '\\' | '\0'))
+        .collect();
+    let name = if name.is_empty() || name.starts_with('.') { "download".to_string() } else { name };
+    let dir = paths::cache_dir().join("downloads");
+    std::fs::create_dir_all(&dir)?;
+    sweep_stale_tmp(&dir);
+    let dest = dir.join(&name);
+    let want = sha256.map(|h| h.trim().to_lowercase());
+    if let (Some(w), true) = (&want, dest.is_file()) {
+        if store::sha256_file(&dest).ok().as_deref() == Some(w.as_str()) {
+            return Ok(dest);
+        }
+    }
+    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    let r = (|| -> Result<()> {
+        let mut body = get_with(agent, url)?.into_reader();
+        let limit = size.unwrap_or(MAX_UNSIZED);
+        let mut out = std::fs::File::create(&tmp)?;
+        let mut hash = Sha256::new();
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut got: u64 = 0;
+        loop {
+            let n = body.read(&mut buf).with_context(|| format!("{url}: the download stopped after {got} bytes"))?;
+            if n == 0 {
+                break;
+            }
+            got += n as u64;
+            ensure!(
+                got <= limit,
+                "{url}: received more than {limit} bytes{}; stopped",
+                if size.is_some() { " (the size the source published)" } else { " (the limit for a file of unknown size)" }
+            );
+            hash.update(&buf[..n]);
+            out.write_all(&buf[..n])?;
+        }
+        out.sync_all()?;
+        if let Some(n) = size {
+            ensure!(got == n, "{url}: got {got} bytes, expected {n} bytes");
+        }
+        if let Some(w) = &want {
+            let h = hex::encode(hash.finalize());
+            ensure!(&h == w, "{url}: the download's SHA-256 is {h}, expected {w}");
+        }
+        std::fs::rename(&tmp, &dest)?;
+        Ok(())
+    })();
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    r?;
+    log::line(format!("updates: downloaded {}", dest.display()));
+    Ok(dest)
+}
+
+fn have(pack: &str) -> Result<(Option<String>, Vec<String>)> {
+    let active = store::registry()?.packs.get(pack).map(|e| e.active.clone());
+    let all = store::list().into_iter().filter(|p| p.id == pack).map(|p| p.version).collect();
+    Ok((active, all))
+}
+
+fn check_one(s: &Source) -> Result<Option<Available>> {
+    let (active, all) = have(&s.pack)?;
+    let mk = |version: String, source: String| Available {
+        pack: s.pack.clone(),
+        source,
+        in_store: all.contains(&version),
+        newer: active.as_deref().is_none_or(|a| version_cmp(&version, a) == std::cmp::Ordering::Greater),
+        active: active.clone(),
+        version,
+        url: None,
+        sha256: None,
+        size: None,
+        published: None,
+        notes_url: None,
+    };
+    match s.kind.as_str() {
+        "goverlay" => {
+            let ch = s.channel.as_deref().unwrap_or("edge");
+            Ok(optiscaler::goverlay_builds().into_iter().find(|b| b.channel == ch).map(|b| mk(b.version, format!("GOverlay {ch}"))))
+        }
+        "github" => {
+            let repo = s.repo.as_deref().context("github source without repo")?;
+            let rels = get_json(&format!("https://api.github.com/repos/{repo}/releases?per_page=10"))?;
+            let rel = rels
+                .as_array()
+                .context("unexpected GitHub reply")?
+                .iter()
+                .find(|r| !r["draft"].as_bool().unwrap_or(false) && (s.prerelease || !r["prerelease"].as_bool().unwrap_or(false)));
+            let Some(rel) = rel else { return Ok(None) };
+            let want = s.asset.as_deref().unwrap_or("").to_lowercase();
+            let asset = rel["assets"]
+                .as_array()
+                .and_then(|a| a.iter().find(|x| x["name"].as_str().is_some_and(|n| n.to_lowercase().contains(&want))))
+                .with_context(|| format!("{repo} {}: no asset matching '{want}'", rel["tag_name"]))?;
+            let mut a = mk(store_version(rel["tag_name"].as_str().unwrap_or("unknown")), format!("GitHub {repo}"));
+            a.url = asset["browser_download_url"].as_str().map(String::from);
+            a.sha256 = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(String::from);
+            a.size = asset["size"].as_u64();
+            a.published = rel["published_at"].as_str().map(String::from);
+            a.notes_url = rel["html_url"].as_str().map(String::from);
+            Ok(Some(a))
+        }
+        "gitlab" => {
+            let repo = s.repo.as_deref().context("gitlab source without repo")?;
+            let Some((version, url, sha, size, published, notes)) = check_gitlab(repo, s.asset.as_deref().unwrap_or(""))? else { return Ok(None) };
+            let mut a = mk(version, format!("GitLab {repo}"));
+            a.url = Some(url);
+            a.sha256 = sha;
+            a.size = size;
+            a.published = published;
+            a.notes_url = notes;
+            Ok(Some(a))
+        }
+        k => bail!("unknown source kind {k}"),
+    }
+}
+
+/// Check every source. Sources that fail (offline …) come back as errors
+/// next to the ones that worked.
+pub fn check() -> (Vec<Available>, Vec<String>) {
+    check_sources(&sources())
+}
+
+/// Unpack an archive into a fresh dir; returns the dir to import (the single
+/// top-level folder if the archive has one).
+fn unpack(archive: &Path, into: &Path) -> Result<PathBuf> {
+    let _ = std::fs::remove_dir_all(into);
+    std::fs::create_dir_all(into)?;
+    let n = archive.to_string_lossy().to_lowercase();
+    if n.ends_with(".7z") {
+        // sevenz-rust joins entry names onto the destination as-is: refuse
+        // absolute names and ".." so an archive can't write outside `into`
+        sevenz_rust::decompress_file_with_extract_fn(archive, into, |entry, reader, dest| {
+            let name = std::path::Path::new(entry.name());
+            if name.is_absolute() || name.components().any(|c| !matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir)) {
+                return Err(sevenz_rust::Error::other(format!("archive entry {} points outside the folder; refusing", entry.name())));
+            }
+            sevenz_rust::default_entry_extract_fn(entry, reader, dest)
+        })
+        .with_context(|| format!("unpack {}", archive.display()))?;
+    } else if n.ends_with(".zip") {
+        zip::ZipArchive::new(std::fs::File::open(archive)?)?.extract(into).with_context(|| format!("unpack {}", archive.display()))?;
+    } else {
+        // other formats (.rar, .tar.*): only if a system unpacker exists
+        let st = Command::new("bsdtar")
+            .arg("-xf")
+            .arg(archive)
+            .arg("-C")
+            .arg(into)
+            .status()
+            .with_context(|| format!("{} needs bsdtar (libarchive) to unpack", archive.display()))?;
+        ensure!(st.success(), "unpacking {} failed", archive.display());
+    }
+    // refuse anything that escaped (absolute paths / ..): everything must be under `into`
+    for e in walkdir::WalkDir::new(into).min_depth(1) {
+        let e = e?;
+        ensure!(!e.path_is_symlink(), "archive contains a symlink ({}); refusing", e.path().display());
+    }
+    let entries: Vec<_> = std::fs::read_dir(into)?.flatten().collect();
+    Ok(match entries.as_slice() {
+        [one] if one.path().is_dir() => one.path(),
+        _ => into.to_path_buf(),
+    })
+}
+
+/// Is `a` from a download-only source (see `Source::raw`)?
+pub fn is_raw(a: &Available) -> bool {
+    raw_sources(false).iter().any(|s| s.pack == a.pack)
+}
+
+/// Download a raw source's file (checked like any other download); returns its path.
+pub fn fetch_raw(a: &Available) -> Result<PathBuf> {
+    ensure!(is_raw(a), "{} is imported with fetch, not downloaded raw", a.pack);
+    ensure!(a.sha256.is_some(), "{} {}: the source publishes no SHA-256; download it by hand and check it", a.pack, a.version);
+    let url = a.url.as_deref().context("nothing to download")?;
+    let p = download(url, a.sha256.as_deref(), a.size)?;
+    log::line(format!("updates: {}@{} downloaded to {} (sha256 {})", a.pack, a.version, p.display(), a.sha256.as_deref().unwrap_or("")));
+    Ok(p)
+}
+
+/// Get `a` into the store and make it the active version. Refuses a download
+/// whose source publishes no SHA-256 (see [`fetch_opts`]).
+pub fn fetch(a: &Available) -> Result<store::Pack> {
+    fetch_opts(a, false)
+}
+
+/// [`fetch`], with `allow_unverified` letting a download without a published
+/// SHA-256 through (the user asked for it explicitly).
+pub fn fetch_opts(a: &Available, allow_unverified: bool) -> Result<store::Pack> {
+    ensure!(!is_raw(a), "{} is a download-only input; use `kitbash nr fetch`", a.pack);
+    if a.in_store {
+        store::activate(&a.pack, &a.version)?;
+        return store::load(&a.pack, &a.version);
+    }
+    let src = sources().into_iter().find(|s| s.pack == a.pack && a.source.ends_with(s.channel.as_deref().or(s.repo.as_deref()).unwrap_or("")));
+    if a.source.starts_with("GOverlay") {
+        let ch = a.source.trim_start_matches("GOverlay ").to_string();
+        return optiscaler::import_goverlay(&ch);
+    }
+    let url = a.url.as_deref().context("nothing to download")?;
+    ensure!(
+        a.sha256.is_some() || allow_unverified,
+        "{} {}: the source publishes no SHA-256, so the download can't be checked. Download it by hand and import it, or allow it with `kitbash updates --fetch {} --allow-unverified`",
+        a.pack,
+        a.version,
+        a.pack
+    );
+    if a.sha256.is_none() {
+        log::line(format!("updates: {} {}: downloading WITHOUT a published SHA-256 (allowed by the user)", a.pack, a.version));
+    }
+    let file = download(url, a.sha256.as_deref(), a.size)?;
+    let stage = paths::data_dir().join(format!(".update-{}-{}", a.pack, std::process::id()));
+    let r = (|| {
+        let root = if file.to_string_lossy().to_lowercase().ends_with(".dll") { file.clone() } else { unpack(&file, &stage)? };
+        // installer notes and scripts OptiScaler's own setup removes from the game folder
+        if root.is_dir() {
+            for e in std::fs::read_dir(&root)?.flatten() {
+                let n = e.file_name().to_string_lossy().to_lowercase();
+                let doc = src.as_ref().is_some_and(|s| s.loader.is_some()) && n.ends_with(".md") && e.path().is_file();
+                if doc || n.starts_with("!!") || ["setup_windows.bat", "setup_linux.sh", "remove_optiscaler.sh"].contains(&n.as_str()) {
+                    std::fs::remove_file(e.path())?;
+                }
+            }
+        }
+        store::import(
+            &root,
+            store::ImportOpts {
+                id: a.pack.clone(),
+                name: None,
+                version: a.version.clone(),
+                abi: store::registry()?.packs.get(&a.pack).map(|e| e.abi).unwrap_or(1),
+                dll_overrides: vec![],
+                renames: Default::default(),
+                notes: format!("from {}", a.source),
+                proxy: src.and_then(|s| s.loader),
+            },
+        )
+    })();
+    let _ = std::fs::remove_dir_all(&stage);
+    let p = r?;
+    log::line(format!("updates: {}@{} fetched from {}", p.id, p.version, a.source));
+    Ok(p)
+}
+
+// ---------- per-game pins ----------
+
+fn pins_path() -> PathBuf {
+    paths::data_dir().join("pins.json")
+}
+
+/// game key -> the version it is kept on.
+pub fn pins() -> BTreeMap<String, String> {
+    std::fs::read_to_string(pins_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+pub fn pin(game_key: &str, version: Option<&str>) -> Result<()> {
+    let _l = install::lock()?;
+    let mut p = pins();
+    match version {
+        Some(v) => p.insert(game_key.into(), v.into()),
+        None => p.remove(game_key),
+    };
+    install::write_atomic(&pins_path(), serde_json::to_string_pretty(&p)?.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_compare_part_by_part() {
+        use std::cmp::Ordering::*;
+        assert_eq!(version_cmp("0.10.0", "0.9.5"), Greater);
+        assert_eq!(version_cmp("v0.9.5", "0.9.5"), Equal);
+        assert_eq!(version_cmp("nightly-20261203", "nightly-20261127"), Greater);
+        assert_eq!(version_cmp("0.1.7.1plus6", "0.1.7.1plus3"), Greater);
+        assert_eq!(version_cmp("0.1.7.1", "0.1.7"), Greater);
+        assert_eq!(version_cmp("0.1.0-hotfix", "0.1.0"), Greater);
+        assert_eq!(version_cmp("1.0", "1.0.1"), Less);
+    }
+
+    /// Serve `body` once over plain HTTP on 127.0.0.1; returns the URL.
+    fn serve_once(body: &'static [u8], name: &str) -> String {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut c, _)) = l.accept() {
+                let mut req = [0u8; 2048];
+                let _ = c.read(&mut req);
+                let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = c.write_all(body);
+            }
+        });
+        format!("http://127.0.0.1:{port}/files/{name}")
+    }
+
+    #[test]
+    fn download_checks_then_renames_and_keeps_nothing_bad() {
+        let d = tempfile::tempdir().unwrap();
+        std::env::set_var("KITBASH_HOME", d.path());
+        let good = "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"; // sha256("hello world")
+        let ag = http(false);
+        let f = download_with(&ag, &serve_once(b"hello world", "a.bin"), Some(good), Some(11)).unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), b"hello world");
+        assert!(f.ends_with("downloads/a.bin"));
+        // a wrong checksum keeps neither the file nor a temporary
+        let e = download_with(&ag, &serve_once(b"hello world", "b.bin"), Some(&"0".repeat(64)), None).unwrap_err();
+        assert!(format!("{e:#}").contains("SHA-256"));
+        let left: Vec<_> = std::fs::read_dir(f.parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left, ["a.bin"], "{left:?}");
+        // the wrong size is refused too
+        assert!(download_with(&ag, &serve_once(b"short", "c.bin"), None, Some(99)).is_err());
+        // more bytes than the published size stop the download, and nothing is kept
+        let e = download_with(&ag, &serve_once(b"much longer than five", "d.bin"), None, Some(5)).unwrap_err();
+        assert!(format!("{e:#}").contains("more than 5 bytes"), "{e:#}");
+        assert!(!f.parent().unwrap().join("d.bin").exists());
+        // a file already there with the right checksum is reused without a request
+        assert_eq!(download_with(&ag, "http://127.0.0.1:9/files/a.bin", Some(good), None).unwrap(), f);
+        // the public entry point refuses plain http
+        assert!(format!("{:#}", download("http://127.0.0.1:9/files/a.bin", None, None).unwrap_err()).contains("https://"));
+        // stale temporaries from a killed run are swept, fresh ones kept
+        let dir = f.parent().unwrap();
+        let stale = dir.join(".x.bin.1.tmp");
+        let fresh = dir.join(".y.bin.2.tmp");
+        std::fs::write(&stale, b"x").unwrap();
+        std::fs::write(&fresh, b"y").unwrap();
+        let two_days = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 24 * 3600);
+        std::fs::File::options().write(true).open(&stale).unwrap().set_modified(two_days).unwrap();
+        sweep_stale_tmp(dir);
+        assert!(!stale.exists() && fresh.exists());
+    }
+
+    #[test]
+    fn gitlab_generic_urls() {
+        let u = "https://gitlab.com/api/v4/projects/88319462/packages/generic/dlssnr-amd/0.0.9/DLSSNR-AMD-Vulkan-Linux-0.0.9-x86_64.tar.gz";
+        assert_eq!(
+            parse_generic_url(u),
+            Some(("88319462".into(), "dlssnr-amd".into(), "0.0.9".into(), "DLSSNR-AMD-Vulkan-Linux-0.0.9-x86_64.tar.gz".into()))
+        );
+        assert_eq!(parse_generic_url("https://gitlab.com/x/-/archive/v1/a.tar.gz"), None);
+        assert_eq!(parse_generic_url("https://gitlab.com/api/v4/projects/1/packages/generic/a/b/c/d"), None);
+    }
+
+    #[test]
+    fn default_sources_mark_nr_inputs_raw() {
+        let s = default_sources();
+        assert!(s.iter().filter(|x| x.raw).all(|x| x.loader.is_none()));
+        assert!(s.iter().any(|x| x.kind == "gitlab" && x.raw));
+        // OptiScaler nightlies are all GitHub prereleases: the source must count them
+        let n = s.iter().find(|x| x.pack == "optiscaler-nightly-package").expect("nightly source");
+        assert!(n.raw && n.prerelease && n.repo.as_deref() == Some("optiscaler/OptiScaler-nightly"));
+        // OpenRR-ASI counts prereleases only when asked (`nr fetch --pre`)
+        assert!(!s.iter().find(|x| x.pack == "openrr-asi-package").unwrap().prerelease);
+        // only the projects' own official releases
+        for x in &s {
+            let r = x.repo.as_deref().unwrap_or("");
+            assert!(
+                r.is_empty() || r.starts_with("optiscaler/") || r == "mochizuki0323/DLSSNR-AMD" || r == "TheAutomatic/OpenRR-ASI",
+                "unexpected source {r}"
+            );
+        }
+    }
+
+    #[test]
+    fn versions_become_store_safe() {
+        assert_eq!(store_version("v0.9.4"), "0.9.4");
+        assert_eq!(store_version("edge 2026/10"), "edge-2026-10");
+    }
+
+    #[test]
+    fn unpack_picks_single_top_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("src/OptiScaler");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("OptiScaler.dll"), b"x").unwrap();
+        let zip = d.path().join("a.zip");
+        let st = Command::new("bsdtar").arg("-a").arg("-cf").arg(&zip).arg("-C").arg(d.path().join("src")).arg("OptiScaler").status();
+        if !st.is_ok_and(|s| s.success()) {
+            return; // bsdtar not installed
+        }
+        let root = unpack(&zip, &d.path().join("out")).unwrap();
+        assert!(root.ends_with("OptiScaler") && root.join("OptiScaler.dll").is_file());
+    }
+}

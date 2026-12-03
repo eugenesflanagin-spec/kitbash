@@ -1,0 +1,18 @@
+{
+  "_comment": "Known Mesa drirc fixes for `kitbash drirc apply-recipe`. Each option must be in drirc Profile Manager's `options --driver DRIVER` catalogue, or kitbash refuses the recipe. Add your own in ~/.config/kitbash/drirc-recipes.json (same format; a recipe with the same id replaces this one).",
+  "recipes": [
+    {
+      "id": "rdna4-glass-flicker",
+      "title": "Glass And Transparency Flicker (UE4 Ray Tracing)",
+      "driver": "radv",
+      "match_key": "application_name_match",
+      "options": [{ "name": "radv_flush_inv_db_on_dst_access", "value": "true" }],
+      "why": "Unreal Engine 4.25 DXR titles flicker on glass and other see-through surfaces on an RX 9070 XT because a depth buffer flush is missing before ray-traced translucency reads it. This option makes RADV flush and invalidate the depth cache on that access. It only exists in a Mesa build that carries the radv_flush_inv_db_on_dst_access patch (Mesa issue 15005).",
+      "source": "https://gitlab.freedesktop.org/mesa/mesa/-/issues/15005",
+      "games": [
+        { "exe": "BoundaryBenchmark-Win64-Shipping.exe", "title": "Boundary: Benchmark", "appid": 1420640 },
+        { "exe": "BMIBenchMark-Win64-Shipping.exe", "title": "Bright Memory: Infinite Ray Tracing Benchmark", "appid": 1409670 }
+      ]
+    }
+  ]
+}

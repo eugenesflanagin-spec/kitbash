@@ -1,0 +1,40 @@
+/* kitbash user guide: print layout for WeasyPrint (A4, body 10 pt, headings 12-24 pt) */
+@page {
+  font-family: "DejaVu Sans", sans-serif;
+  size: A4; margin: 18mm 15mm 18mm 15mm;
+  @bottom-center { content: "kitbash user guide · page " counter(page) " of " counter(pages); font-size: 8pt; color: #666; }
+  @top-right { content: string(chapter); font-size: 8pt; color: #888; }
+}
+@page :first { @bottom-center { content: none; } @top-right { content: none; } }
+html { font-size: 10pt; }
+body { font-family: "DejaVu Sans", "Noto Sans", sans-serif; font-size: 10pt; line-height: 1.45; color: #1a1a1a; hyphens: auto; }
+header#title-block-header { page-break-after: always; padding-top: 70mm; text-align: center; }
+header h1.title { font-size: 24pt; color: #1d4e89; border: none; margin-bottom: 6mm; }
+p.subtitle { font-size: 12pt; color: #444; } p.date { color: #666; font-size: 10pt; }
+nav#TOC { page-break-after: always; }
+nav#TOC::before { content: "Contents"; display: block; font-size: 20pt; font-weight: bold; color: #1d4e89; margin-bottom: 4mm; }
+nav#TOC ul { list-style: none; padding-left: 0; margin: 0; }
+nav#TOC ul ul { padding-left: 5mm; }
+nav#TOC li { margin: 1px 0; font-size: 10pt; }
+nav#TOC > ul > li > a { font-weight: bold; }
+nav#TOC a { color: #1a1a1a; text-decoration: none; }
+nav#TOC a::after { content: leader('.') target-counter(attr(href), page); color: #555; }
+h1 { font-size: 20pt; color: #1d4e89; border-bottom: 2px solid #1d4e89; padding-bottom: 3px; margin-top: 0; page-break-before: always; page-break-after: avoid; string-set: chapter content(); }
+h2 { font-size: 15pt; color: #1d4e89; margin-top: 16px; page-break-after: avoid; }
+h3 { font-size: 12.5pt; color: #24364f; margin-top: 12px; page-break-after: avoid; }
+h4 { font-size: 12pt; color: #24364f; page-break-after: avoid; }
+p, li { orphans: 3; widows: 3; }
+a { color: #1d4e89; }
+code, pre { font-family: "DejaVu Sans Mono", "Noto Sans Mono", monospace; }
+code { font-size: 8.6pt; }
+pre { font-size: 7.6pt; line-height: 1.35; background: #f3f5f8; border: 1px solid #d5dbe3; padding: 6px 7px;
+      white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; page-break-inside: avoid; }
+pre code { font-size: inherit; background: none; padding: 0; }
+p code, li code, td code, dd code { background: #f3f5f8; padding: 0 2px; overflow-wrap: anywhere; }
+table { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 8.8pt; table-layout: auto; }
+thead { display: table-header-group; }
+tr { page-break-inside: avoid; }
+th, td { border: 1px solid #c9d1db; padding: 3px 5px; vertical-align: top; text-align: left; overflow-wrap: anywhere; }
+th { background: #e6edf5; }
+blockquote { border-left: 4px solid #c0392b; background: #fdf1f0; margin: 8px 0; padding: 6px 10px; }
+dt { font-weight: bold; margin-top: 6px; color: #1d4e89; } dd { margin-left: 18px; }

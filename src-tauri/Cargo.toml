@@ -1,0 +1,24 @@
+[package]
+name = "kitbash-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "kitbash window (Tauri GUI): mod manager for Wine/Proton games"
+
+[[bin]]
+name = "kitbash-gui"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+kitbash-core.workspace = true
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"

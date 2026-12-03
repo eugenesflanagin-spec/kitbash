@@ -1,0 +1,20 @@
+[package]
+name = "kitbash-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "kitbash command line: mod manager for Wine/Proton games"
+
+[[bin]]
+name = "kitbash"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+kitbash-core.workspace = true
+clap = { version = "4", features = ["derive"] }
+libc = "0.2"

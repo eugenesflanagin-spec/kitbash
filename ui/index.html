@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>kitbash</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="brand">kitbash <span class="sub">mod manager for Proton games</span></div>
+    <nav>
+      <button data-tab="library" class="on">Library</button>
+      <button data-tab="setup">Setup</button>
+      <button data-tab="dlssver">DLSS versions</button>
+      <button data-tab="ngxfsr">DLSS → FSR 4</button>
+      <button data-tab="drirc">Driver Profiles</button>
+      <button data-tab="goverlay">GOverlay</button>
+      <button data-tab="launchlog">Launch log</button>
+      <button data-tab="packs">Packs</button>
+      <button data-tab="installed">Installed</button>
+      <button data-tab="log">Log</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="library" class="tab on">
+      <div class="bar">
+        <input id="q" type="search" placeholder="Filter games…">
+        <label><input id="only-dlss" type="checkbox" checked> Ships DLSS</label>
+        <label><input id="only-managed" type="checkbox"> Managed only</label>
+        <span id="count" class="muted"></span>
+        <span class="grow"></span>
+        <button id="add-game">Add game…</button>
+        <button id="rescan" class="primary">Rescan</button>
+      </div>
+      <div class="split">
+        <div class="list" id="games"></div>
+        <aside id="detail" class="detail empty">Select a game.</aside>
+      </div>
+    </section>
+
+    <section id="packs" class="tab">
+      <div class="bar">
+        <span class="muted">One copy of each mod version lives in the store; games link to it.</span>
+        <span class="grow"></span>
+        <button id="new-pack" class="primary">Import pack…</button>
+      </div>
+      <form id="import" class="card hidden">
+        <h3>Import pack</h3>
+        <div class="grid">
+          <label>Source<div class="row"><input name="source" required placeholder="folder, .zip or file"><button type="button" id="pick-src">Folder…</button><button type="button" id="pick-file">File…</button></div></label>
+          <label>Id<input name="id" required placeholder="my-mod"></label>
+          <label>Version<input name="version" required placeholder="1.0"></label>
+          <label>Name<input name="name" placeholder="My mod"></label>
+          <label>ABI<input name="abi" type="number" min="0" value="1"></label>
+          <label>DLL overrides<input name="overrides" placeholder="version, winmm"></label>
+          <label class="wide">Renames (src=dest, one per line)<textarea name="renames" rows="2" placeholder="OptiScaler.dll=dxgi.dll"></textarea></label>
+          <label>Loader file (optional)<input name="proxy" placeholder="OptiScaler.dll"></label>
+          <label class="wide">Notes<input name="notes"></label>
+        </div>
+        <div class="row end"><button type="button" id="cancel-import">Cancel</button><button class="primary">Import</button></div>
+      </form>
+      <div id="updates" class="card"><div class="row"><h3 style="margin:0">Updates</h3><span class="grow"></span><button id="upd-check">Check for updates</button></div><div id="upd-list" class="muted">Checks GOverlay's OptiScaler builds and GitHub releases.</div></div>
+      <div id="opti-builds"></div>
+      <div id="pack-list"></div>
+    </section>
+
+    <section id="setup" class="tab">
+      <div class="bar"><span class="muted">What kitbash can use, what's missing, and how to get it. Nothing downloads until you press a button.</span><span class="grow"></span><button id="setup-refresh">Re-check</button></div>
+      <div id="setup-list"></div>
+    </section>
+
+    <section id="dlssver" class="tab">
+      <div class="bar">
+        <label>Game <select id="dv-game"></select></label>
+        <label><input id="dv-all" type="checkbox"> All games</label>
+        <span class="grow"></span>
+        <button id="dv-refresh">Refresh</button>
+      </div>
+      <div id="dv-warn"></div>
+      <div id="dv-files" class="card"></div>
+      <div class="row" style="align-items:flex-start;gap:12px;flex-wrap:wrap">
+        <div id="dv-base" class="card" style="flex:1;min-width:320px"></div>
+        <div id="dv-prof" class="card" style="flex:1;min-width:320px"></div>
+      </div>
+    </section>
+
+    <section id="drirc" class="tab">
+      <div class="bar">
+        <span class="muted">Mesa's per-game driver settings (drirc), read and written by drirc Profile Manager. kitbash never edits the file itself.</span>
+        <span class="grow"></span>
+        <label><input id="dr-system" type="checkbox" checked> Show System Profiles</label>
+        <button id="dr-refresh">Refresh</button>
+      </div>
+      <div id="dr-head" class="card"></div>
+      <div id="dr-recipe" class="card hidden"></div>
+      <div id="dr-list"></div>
+      <div id="dr-recipes" class="card"></div>
+    </section>
+
+    <section id="goverlay" class="tab">
+      <div id="gov-head" class="card"></div>
+      <div id="gov-sub" class="subtabs"></div>
+      <div id="gov-panel" class="card"></div>
+    </section>
+
+    <section id="ngxfsr" class="tab">
+      <div class="bar">
+        <label>Game <select id="nf-game"></select></label>
+        <label><input id="nf-all" type="checkbox"> Show games without DLSS</label>
+        <label><input id="nf-live" type="checkbox" checked> Live log</label>
+        <span class="grow"></span>
+        <button id="nf-refresh">Refresh</button>
+      </div>
+      <div id="nf-tool" class="card"></div>
+      <div id="nf-card" class="card"></div>
+      <div id="nf-log"></div>
+      <div id="nf-enabled"></div>
+    </section>
+
+    <section id="launchlog" class="tab">
+      <div class="bar">
+        <label>Game <select id="ll-game"><option value="">Whatever Steam launched last</option></select></label>
+        <label><input id="ll-live" type="checkbox" checked> Live</label>
+        <label><input id="ll-errors" type="checkbox"> Problems only</label>
+        <span class="grow"></span>
+        <button id="ll-launch">Launch game</button>
+        <button id="ll-refresh">Refresh</button>
+      </div>
+      <div id="ll-verdict" class="card"></div>
+      <div id="ll-body"></div>
+    </section>
+
+    <section id="installed" class="tab">
+      <div class="bar">
+        <span class="muted">Games kitbash has installed into.</span>
+        <span class="grow"></span>
+        <button id="sync" class="primary">Sync to active versions</button>
+      </div>
+      <div id="install-list"></div>
+    </section>
+
+    <section id="log" class="tab">
+      <div class="bar"><span class="grow"></span><button id="log-refresh">Refresh</button></div>
+      <pre id="log-text"></pre>
+    </section>
+  </main>
+
+  <div id="toast"></div>
+  <script src="app.js"></script>
+  <script src="tabs.js"></script>
+  <script src="drirc.js"></script>
+</body>
+</html>
