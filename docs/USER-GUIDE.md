@@ -55,7 +55,7 @@ graphics cards.
 - **It downloads nothing from NVIDIA.** DLSS files (`nvngx_dlss.dll`, `nvngx_dlssd.dll`, `nvngx_dlssg.dll`) are files
   you already have, for example from a game you own. You import them yourself (`kitbash dlss import`). OptiScaler v10
   nightlies ship a Windows script, `Streamlined_fetcher_windows.bat`, that downloads NVIDIA's Streamline DLLs: kitbash
-  leaves it out of the packs it builds and fetches.
+  leaves it out of the packs it builds, fetches and imports from GOverlay.
 - **It never makes or downloads model files.** The neural rendering plugin needs model files (`CC_*.bin`, the
   network's weights). kitbash only copies model files you already have from a folder you name ("bring your own
   models"). **You are responsible for having the right to use them.** This guide does not explain how to obtain them.

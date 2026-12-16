@@ -6,7 +6,8 @@ kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License
 
 Works with the upstream releases current on 2026-12-16: DLSSNR-AMD 0.1.1-alpha-hotfix, OtterRR 2.0.1 (the renamed
 OpenRR-ASI), OpenRR 0.2.0's own plugin, OptiScaler 0.9.5 and the v10 nightlies (10.0.0-pre1). Releases kitbash has not
-seen may still work; please report what doesn't (see SECURITY.md for how).
+seen may still work; please report what doesn't as an issue on the project's GitHub page
+(https://github.com/eugenesflanagin-spec/kitbash/issues).
 
 ### OptiScaler + NR/RR pack
 
@@ -43,8 +44,9 @@ seen may still work; please report what doesn't (see SECURITY.md for how).
 - The OptiScaler.ini editor explains `[Plugins] Path`, `LoadAsiPlugins` and `LateAsiPluginsDelay`, and the new
   `[FlipMeter]` section, and offers true/false lists for the plugin switches.
 - `OptiScaler/Streamlined_fetcher_windows.bat`, which v10 nightlies ship, is left out of assembled packs and of
-  OptiScaler packs that `updates --fetch` imports. It downloads NVIDIA's Streamline DLLs, and kitbash never fetches
-  NVIDIA files.
+  OptiScaler packs that `updates --fetch` or `optiscaler import` (GOverlay's builds) imports. It downloads NVIDIA's
+  Streamline DLLs, and kitbash never fetches NVIDIA files. A folder you import yourself with `pack import` keeps what
+  you give it.
 
 ### Fixed
 

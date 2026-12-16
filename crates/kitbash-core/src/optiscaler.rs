@@ -72,7 +72,9 @@ fn stage_build(src: &Path, stage: &Path) -> Result<Vec<String>> {
         if e.file_type().is_dir() {
             std::fs::create_dir_all(&to)?;
         } else if e.file_type().is_file() {
-            if crate::nrpack::is_nvidia_runtime(&e.file_name().to_string_lossy()) {
+            // NVIDIA runtimes, and (OptiScaler v10) the Windows script that downloads NVIDIA's Streamline DLLs
+            let name = e.file_name().to_string_lossy();
+            if crate::nrpack::is_nvidia_runtime(&name) || crate::nrpack::is_nvidia_fetcher(&name) {
                 skipped.push(rel.display().to_string());
                 continue;
             }
@@ -97,7 +99,7 @@ pub fn import_goverlay(channel: &str) -> Result<Pack> {
     let r = (|| -> Result<Pack> {
         let skipped = stage_build(&b.dir, &stage)?;
         if !skipped.is_empty() {
-            log::line(format!("optiscaler: GOverlay {channel} build: left out NVIDIA files {}", skipped.join(", ")));
+            log::line(format!("optiscaler: GOverlay {channel} build: left out NVIDIA files and downloaders {}", skipped.join(", ")));
         }
         store::import(
             &stage,
@@ -504,6 +506,22 @@ mod tests {
         assert_eq!(skipped, ["OptiScaler/nvngx_dlssg.dll", "nvapi64.dll", "nvngx_dlss.dll"]);
         assert!(stage.join("OptiScaler.dll").is_file() && stage.join("libxess.dll").is_file());
         assert!(!stage.join("goverlay.vars").exists() && !stage.join("nvngx_dlss.dll").exists());
+    }
+
+    /// A GOverlay build with OptiScaler v10's layout: the DLLs in OptiScaler/, plus the Streamline fetcher script.
+    #[test]
+    fn goverlay_v10_build_import_leaves_out_the_nvidia_fetcher() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("src");
+        std::fs::create_dir_all(src.join("OptiScaler/plugins")).unwrap();
+        for f in ["OptiScaler.dll", "OptiScaler.ini", "OptiScaler/libxess.dll", "OptiScaler/Streamlined_fetcher_windows.bat", "OptiScaler/sl.interposer.dll"] {
+            std::fs::write(src.join(f), b"x").unwrap();
+        }
+        let stage = d.path().join("stage");
+        let mut skipped = stage_build(&src, &stage).unwrap();
+        skipped.sort();
+        assert_eq!(skipped, ["OptiScaler/Streamlined_fetcher_windows.bat", "OptiScaler/sl.interposer.dll"]);
+        assert!(stage.join("OptiScaler/libxess.dll").is_file() && stage.join("OptiScaler/plugins").is_dir());
     }
 
     const INI: &str = "; -------\n[Upscalers]\n; -------\n; Select Upscaler for Dx12 games\n; xess, fsr21, fsr22, ffx (FSR 2.3; 3.1; 4.x), dlss\n; Default (auto) is DLSS\nDx12Upscaler=auto\n\n[Log]\n; Should a log file be created\n; true or false - Default (auto) is false\nLogToFile=auto\n; Custom log filename\nLogFileName=auto\n";
