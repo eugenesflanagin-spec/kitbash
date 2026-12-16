@@ -172,8 +172,10 @@ pub fn inspect_tree(root: &Path) -> TreeInfo {
             hits.push((e.path().parent().unwrap_or(root).to_path_buf(), n, exec));
         }
     }
+    // OptiScaler's own copies sit beside OptiScaler.ini (0.9 and older) or in its `OptiScaler/` folder (v10)
+    let from_optiscaler = |dir: &Path| opti.as_deref().is_some_and(|o| dir == o || dir == o.join("OptiScaler"));
     for (dir, n, exec) in hits {
-        if exec || opti.as_deref() != Some(dir.as_path()) {
+        if exec || !from_optiscaler(&dir) {
             ups.insert(n);
         }
     }
@@ -589,5 +591,27 @@ mod tests {
         assert!(t.upscalers.is_empty());
         std::fs::write(d.path().join("OptiScaler.ini"), "[Log]\n").unwrap();
         assert_eq!(super::inspect_tree(d.path()).optiscaler.as_deref(), Some(d.path()));
+    }
+
+    #[test]
+    fn optiscaler_v10_folder_copies_are_not_the_games() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let w = |p: &str, mode: u32| {
+            let f = d.path().join(p);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(&f, b"MZ").unwrap();
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        // OptiScaler v10: its DLLs in OptiScaler/, written 0644
+        w("OptiScaler.ini", 0o644);
+        w("OptiScaler/libxess.dll", 0o644);
+        w("OptiScaler/amd_fidelityfx_upscaler_dx12.dll", 0o644);
+        // the game's own, installed 0755
+        w("nvngx_dlss.dll", 0o755);
+        // a deeper folder that is not OptiScaler's
+        w("OptiScaler/sub/libxess_dx11.dll", 0o644);
+        let t = super::inspect_tree(d.path());
+        assert_eq!(t.upscalers, vec!["libxess_dx11.dll".to_string(), "nvngx_dlss.dll".to_string()]);
     }
 }

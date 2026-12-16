@@ -113,14 +113,31 @@ pub fn runtimes() -> Vec<Runtime> {
             add(format!("GOverlay FSR4 {}", e.file_name().to_string_lossy()), e.path().join("amd_fidelityfx_upscaler_dx12.dll"));
         }
     }
-    let store = paths::store_dir().join("optiscaler");
-    if let Ok(rd) = std::fs::read_dir(&store) {
-        for e in rd.flatten() {
-            add(format!("OptiScaler {}", e.file_name().to_string_lossy()), e.path().join("amd_fidelityfx_upscaler_dx12.dll"));
+    // store packs: OptiScaler 0.9 keeps the runtime beside OptiScaler.dll, v10 (and NR packs) in its OptiScaler/ folder
+    for (id, name) in [(crate::optiscaler::PACK_ID, "OptiScaler"), (crate::nrpack::PACK_ID, "OptiScaler NR pack")] {
+        if let Ok(rd) = std::fs::read_dir(paths::store_dir().join(id)) {
+            for e in rd.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')) {
+                for sub in ["", "OptiScaler"] {
+                    add(format!("{name} {}", e.file_name().to_string_lossy()), e.path().join(sub).join("amd_fidelityfx_upscaler_dx12.dll"));
+                }
+            }
         }
     }
-    found.sort_by(|a, b| b.version.cmp(&a.version).then(a.label.cmp(&b.label)));
+    sort_runtimes(&mut found);
     found
+}
+
+/// Newest FSR runtime first, by FileVersion part by part (4.1.2.4555 after 4.1.10.x would be wrong as text).
+fn sort_runtimes(found: &mut [Runtime]) {
+    found.sort_by(|a, b| {
+        let v = match (&a.version, &b.version) {
+            (Some(x), Some(y)) => crate::updates::version_cmp(y, x),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        };
+        v.then(a.label.cmp(&b.label))
+    });
 }
 
 pub fn status() -> Status {
@@ -301,6 +318,15 @@ pub fn run_output(appid: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtimes_sort_newest_first_by_number() {
+        let r = |l: &str, v: Option<&str>| Runtime { label: l.into(), path: l.into(), version: v.map(String::from) };
+        let mut v = vec![r("a", Some("4.1.2.4555")), r("b", None), r("c", Some("4.1.10.1")), r("d", Some("4.0.3.0"))];
+        sort_runtimes(&mut v);
+        let order: Vec<&str> = v.iter().map(|x| x.label.as_str()).collect();
+        assert_eq!(order, vec!["c", "a", "d", "b"]);
+    }
 
     #[test]
     fn summary_reads_a_session() {

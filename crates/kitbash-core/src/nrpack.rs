@@ -2,12 +2,17 @@
 //! "OptiScaler + NR/RR" pack.
 //!
 //! The official OptiScaler (v10 line) loads `.asi` plugins from `OptiScaler/plugins/` when
-//! `[Plugins] LoadAsiPlugins=true`. Two community projects ship their AMD runtimes that way:
+//! `[Plugins] LoadAsiPlugins=true`. Community projects ship their AMD runtimes that way:
 //!
 //! * mochizuki0323's DLSSNR-AMD ("Mochi", gitlab.com/mochizuki0323/DLSSNR-AMD, MIT): neural
 //!   rendering as Vulkan compute on the game's own RADV device under Proton (`dlssnr-amd.asi`).
-//! * TheAutomatic's OpenRR-ASI (github.com/TheAutomatic/OpenRR-ASI, PolyForm Noncommercial 1.0.0,
-//!   built on OpenNeuralRendering/OpenRR, MIT): Ray Reconstruction on RDNA4 (`openrr-amd.asi`).
+//!   Package layouts 0.0.9 and 0.1.x (0.1.0-hotfix, 0.1.1-alpha-hotfix with `compat.json`).
+//! * Ray Reconstruction on RDNA4, one plugin per pack ([`RrKind`]):
+//!   - TheAutomatic's OtterRR (github.com/TheAutomatic/OtterRR, PolyForm Noncommercial 1.0.0):
+//!     `OtterRR.asi` + `OtterRR/` + `OtterRR.ini`. The same repository was called OpenRR-ASI, whose
+//!     builds up to 0.1.8plus2 are `openrr-amd.asi` + `openrr-amd/` + `openrr-amd.ini`.
+//!   - OpenNeuralRendering's own plugin (github.com/OpenNeuralRendering/OpenRR, GPL-3.0-or-later
+//!     from 0.1.8): `openrr-amd-asi-<version>.zip`, the same file names, `plugins/` at the top.
 //!
 //! This module lays their release files out in the game-folder shape OptiScaler expects, so the
 //! result can be imported as one store pack and installed with kitbash's normal backup/restore.
@@ -64,7 +69,13 @@ const KNOWN_PACKAGE_ENTRIES: &[&str] = &[
     // 0.1.x's weight deltas, one folder per network
     "CC_SMALL_FP8_OPTIMIZED",
     "CC_SILVER_AARDWOLD_OPTIMIZED",
+    // 0.1.1: the package's layout version (see [`PACKAGE_LAYOUT_SCHEMA`])
+    "compat.json",
 ];
+
+/// The `layoutSchema` in DLSSNR-AMD's `compat.json` (0.1.1-alpha-hotfix: 1) that kitbash knows. A package without
+/// `compat.json` (0.0.9, 0.1.0-hotfix) is read the 0.1.x way too.
+pub const PACKAGE_LAYOUT_SCHEMA: u64 = 1;
 
 // ---------- assembling the pack ----------
 
@@ -72,10 +83,12 @@ const KNOWN_PACKAGE_ENTRIES: &[&str] = &[
 #[derive(Debug, Clone, Default)]
 pub struct Parts {
     pub mochi: PathBuf,
-    /// OpenRR-ASI release zip (`OptiScaler/plugins/openrr-amd.asi`, `openrr-amd/`, `openrr-amd.ini`).
+    /// An RR plugin release zip: OtterRR (`OtterRR-v<version>.zip`), an older OpenRR-ASI build
+    /// (`OpenRR-v<version>-OptiScaler.zip`) or upstream OpenRR's `openrr-amd-asi-<version>.zip`.
+    /// What it is comes from its files ([`RrKind`]).
     pub openrr: Option<PathBuf>,
-    /// NVIDIA's public-SDK `nvngx_dlssd.dll` (310.9.1, or 310.9.16 for OpenRR plus5 and newer),
-    /// for games that ship another version.
+    /// The user's own copy of NVIDIA's `nvngx_dlssd.dll`, for games that ship another version than the
+    /// RR plugin reads ([`rr_dlssd_versions`]).
     pub dlssd: Option<PathBuf>,
     /// Folder with your own model files (`CC_*.bin`).
     pub models: Option<PathBuf>,
@@ -90,11 +103,15 @@ pub struct Parts {
 
 /// OpenRR-ASI's version from its release zip name or the plugin's FileVersion:
 /// "OpenRR-v0.1.7.1plus6-OptiScaler.zip" / "0.1.7.1plus6" -> ([0, 1, 7, 1], 6).
-/// A plain release ("0.1.7") has plus 0.
+/// A plain release ("0.1.7") has plus 0. Also reads OtterRR's ("OtterRR-v2.0.1.zip", "2.0.0-alpha" -> [2, 0, 0])
+/// and upstream OpenRR's ("openrr-amd-asi-0.2.0.zip") names.
 pub fn openrr_version(s: &str) -> Option<(Vec<u32>, u32)> {
     let s = s.rsplit('/').next().unwrap_or(s);
-    let s = s.strip_prefix("OpenRR-").unwrap_or(s);
+    let s = s.strip_suffix(".zip").unwrap_or(s);
+    let s = ["OpenRR-", "OtterRR-", "openrr-amd-asi-"].iter().find_map(|p| s.strip_prefix(p)).unwrap_or(s);
     let s = s.split("-OptiScaler").next().unwrap_or(s).trim_start_matches('v');
+    // "2.0.0-alpha": the numbers before a pre-release label
+    let s = s.split('-').next().unwrap_or(s);
     let (nums, plus) = match s.split_once("plus") {
         Some((n, p)) => (n, if p.is_empty() { 1 } else { p.parse().ok()? }),
         None => (s, 0),
@@ -103,8 +120,8 @@ pub fn openrr_version(s: &str) -> Option<(Vec<u32>, u32)> {
     (!v.is_empty()).then_some((v, plus))
 }
 
-/// The `nvngx_dlssd.dll` FileVersions this OpenRR build reads its weights from.
-/// plus5 (2026-12-01) added 310.9.16.0 to 310.9.1.0. An OpenRR whose version can't be read gets
+/// The `nvngx_dlssd.dll` versions (first three parts) an OpenRR-ASI build reads its weights from.
+/// plus5 (2026-12-01) added 310.9.16 to 310.9.1. An OpenRR whose version can't be read gets
 /// both, with the caller saying so.
 pub fn openrr_dlssd_versions(openrr: Option<&str>) -> Vec<&'static str> {
     let newer = match openrr.and_then(openrr_version) {
@@ -112,10 +129,90 @@ pub fn openrr_dlssd_versions(openrr: Option<&str>) -> Vec<&'static str> {
         None => openrr.is_some(),
     };
     if newer {
-        vec!["310.9.1.0", "310.9.16.0"]
+        vec!["310.9.1", "310.9.16"]
     } else {
-        vec!["310.9.1.0"]
+        vec!["310.9.1"]
     }
+}
+
+/// Which Ray Reconstruction plugin a pack (or an RR release zip) carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RrKind {
+    /// TheAutomatic's OtterRR 1.0 and newer: `OptiScaler/plugins/OtterRR.asi`, `OtterRR/`, `OtterRR.ini`.
+    /// PolyForm Noncommercial 1.0.0.
+    Otterrr,
+    /// TheAutomatic's OpenRR-ASI builds (the same repository before its rename, up to 0.1.8plus2):
+    /// `OptiScaler/plugins/openrr-amd.asi`, `openrr-amd/`, `openrr-amd.ini`. PolyForm Noncommercial 1.0.0.
+    OpenrrAsi,
+    /// OpenNeuralRendering's own plugin (`openrr-amd-asi-<version>.zip`, 0.1.8 and newer), with the same file
+    /// names. GPL-3.0-or-later.
+    Openrr,
+}
+
+impl RrKind {
+    /// What the project calls itself.
+    pub fn label(self) -> &'static str {
+        match self {
+            RrKind::Otterrr => "OtterRR",
+            RrKind::OpenrrAsi => "OpenRR-ASI",
+            RrKind::Openrr => "OpenRR (upstream plugin)",
+        }
+    }
+    /// The plugin's file in `OptiScaler/plugins/`.
+    pub fn plugin(self) -> &'static str {
+        match self {
+            RrKind::Otterrr => OTTERRR_ASI,
+            _ => OPENRR_ASI,
+        }
+    }
+    /// The plugin's data folder and settings file beside OptiScaler.dll.
+    pub fn data(self) -> (&'static str, &'static str) {
+        match self {
+            RrKind::Otterrr => ("OtterRR", "OtterRR.ini"),
+            _ => ("openrr-amd", "openrr-amd.ini"),
+        }
+    }
+}
+
+pub const OTTERRR_ASI: &str = "OtterRR.asi";
+pub const OPENRR_ASI: &str = "openrr-amd.asi";
+
+/// An `openrr-amd.asi` is upstream OpenRR's own plugin when its ProductName says "OpenRR" and its version is a plain
+/// 0.1.8 or newer (OpenRR-ASI's builds carried "plus" versions from 0.1.7plus on); otherwise OpenRR-ASI.
+fn openrr_amd_kind(version: Option<&str>, product: Option<&str>) -> RrKind {
+    let plain_new = version.and_then(openrr_version).is_some_and(|(v, plus)| plus == 0 && v.as_slice() >= &[0, 1, 8][..]);
+    let upstream_name = product.is_some_and(|p| p.trim().eq_ignore_ascii_case("OpenRR"));
+    if plain_new && (upstream_name || product.is_none()) {
+        RrKind::Openrr
+    } else {
+        RrKind::OpenrrAsi
+    }
+}
+
+/// The `nvngx_dlssd.dll` versions (first three parts) an RR plugin of this kind and version reads its weights from:
+///
+/// * OtterRR: 310.9.1 and 310.9.16 (its README, v2.0.1).
+/// * OpenRR-ASI: as [`openrr_dlssd_versions`] says.
+/// * upstream OpenRR's plugin: 310.9.1 and 310.9.16 (0.1.8); 0.2.0 added 310.7.128 and 310.9.0.
+pub fn rr_dlssd_versions(kind: RrKind, version: Option<&str>) -> Vec<&'static str> {
+    match kind {
+        RrKind::Otterrr => vec!["310.9.1", "310.9.16"],
+        RrKind::OpenrrAsi => openrr_dlssd_versions(version.or(Some(""))),
+        RrKind::Openrr => match version.and_then(openrr_version) {
+            Some((v, _)) if v.as_slice() >= &[0, 2][..] => vec!["310.7.128", "310.9.0", "310.9.1", "310.9.16"],
+            _ => vec!["310.9.1", "310.9.16"],
+        },
+    }
+}
+
+/// Is FileVersion `got` ("310.9.16.0") one of `want` ("310.9.16")? The first three parts decide.
+pub fn dlssd_version_ok(got: &str, want: &[&str]) -> bool {
+    let three = |v: &str| -> Option<Vec<u32>> {
+        let p: Vec<u32> = v.split('.').map(|x| x.trim().parse().ok()).collect::<Option<_>>()?;
+        (p.len() >= 3).then(|| p[..3].to_vec())
+    };
+    three(got).is_some_and(|g| want.iter().any(|w| three(w).as_ref() == Some(&g)))
 }
 
 /// A PE file's FileVersion ("310,9,1,0" -> "310.9.1.0"); None unless it starts with a digit
@@ -217,6 +314,27 @@ pub(crate) fn is_nvidia_runtime(name: &str) -> bool {
     n.starts_with("nvngx") || n == "_nvngx.dll" || n.starts_with("sl.") || n == "nvapi64.dll"
 }
 
+/// Helper scripts that download NVIDIA files, which OptiScaler v10 nightlies ship in `OptiScaler/`
+/// (`Streamlined_fetcher_windows.bat` fetches NVIDIA's Streamline DLLs). kitbash keeps them out of packs:
+/// NVIDIA files are always the user's own, and a Windows batch file does nothing in a Proton game folder.
+pub fn is_nvidia_fetcher(name: &str) -> bool {
+    name.to_ascii_lowercase().starts_with("streamlined_fetcher")
+}
+
+/// Delete the [`is_nvidia_fetcher`] scripts in `dir` (not recursive); returns their names.
+pub fn drop_nvidia_fetchers(dir: &Path) -> Result<Vec<String>> {
+    let mut gone = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().to_string();
+        if is_nvidia_fetcher(&n) && e.file_type()?.is_file() {
+            std::fs::remove_file(e.path())?;
+            gone.push(n);
+        }
+    }
+    gone.sort();
+    Ok(gone)
+}
+
 /// Build the game-folder layout in `out` (must not exist). Returns notes for the user.
 pub fn assemble(parts: &Parts, out: &Path) -> Result<Vec<String>> {
     ensure!(!out.exists(), "{} already exists", out.display());
@@ -240,6 +358,13 @@ pub fn assemble(parts: &Parts, out: &Path) -> Result<Vec<String>> {
         if !unknown.is_empty() {
             notes.push(format!("Mochi's package has entries kitbash does not know (not in the pack; check a new layout): {}", unknown.join(", ")));
         }
+        if let Some(schema) = package_layout_schema(&pkg)? {
+            ensure!(
+                schema <= PACKAGE_LAYOUT_SCHEMA,
+                "Mochi's package says layoutSchema {schema} in compat.json; this kitbash knows {PACKAGE_LAYOUT_SCHEMA}. Update kitbash, or use an older package"
+            );
+            notes.push(format!("DLSSNR-AMD package layout {schema} (compat.json)"));
+        }
         // OptiScaler as released: Mochi's bundled build, or the one asked for
         let rel = match &parts.optiscaler {
             None => pkg.join("optiscaler/release"),
@@ -258,10 +383,18 @@ pub fn assemble(parts: &Parts, out: &Path) -> Result<Vec<String>> {
         let ini = std::fs::read_to_string(rel.join("OptiScaler.ini")).context("OptiScaler.ini in the release")?;
         std::fs::write(out.join("OptiScaler.ini"), patch_optiscaler_ini(&ini)?)?;
         copy_tree(&rel.join("OptiScaler"), &out.join("OptiScaler"))?;
+        let gone = drop_nvidia_fetchers(&out.join("OptiScaler"))?;
+        if !gone.is_empty() {
+            notes.push(format!("left out of the pack: {} (downloads NVIDIA's Streamline DLLs; kitbash never fetches NVIDIA files)", gone.join(", ")));
+        }
         if rel.join("Licenses").is_dir() {
             copy_tree(&rel.join("Licenses"), &out.join("OptiScaler/Licenses"))?;
         }
         copy_file(&pkg.join("optiscaler/OptiScaler_LICENSE.txt"), &out.join("OptiScaler/Licenses/OptiScaler_LICENSE.txt"))?;
+        // 0.1.1: where the bundled OptiScaler's source is (GPL-3.0 source offer); only for Mochi's own build
+        if parts.optiscaler.is_none() && pkg.join("optiscaler/OptiScaler_SOURCE.txt").is_file() {
+            copy_file(&pkg.join("optiscaler/OptiScaler_SOURCE.txt"), &out.join("OptiScaler/Licenses/OptiScaler_SOURCE.txt"))?;
+        }
         // Mochi's NR plugin, its menu probe, shaders and settings
         let asi = pkg.join("optiscaler/asi");
         copy_file(&asi.join("dlssnr-amd.asi"), &out.join("OptiScaler/plugins/dlssnr-amd.asi"))?;
@@ -330,50 +463,26 @@ pub fn assemble(parts: &Parts, out: &Path) -> Result<Vec<String>> {
         } else {
             notes.push(format!("NR models: {}", have.join(", ")));
         }
-        // OpenRR's plugin
-        let mut openrr_ver: Option<String> = None;
-        if let Some(z) = &parts.openrr {
-            let o = tmp.join("openrr");
-            bsdtar_x(z, &o)?;
-            ensure!(o.join("OptiScaler/plugins/openrr-amd.asi").is_file(), "{} has no OptiScaler/plugins/openrr-amd.asi", z.display());
-            openrr_ver = std::fs::read(o.join("OptiScaler/plugins/openrr-amd.asi"))
-                .ok()
-                .and_then(|d| file_version(&d))
-                .filter(|v| openrr_version(v).is_some())
-                .or_else(|| z.file_name().map(|n| n.to_string_lossy().to_string()).filter(|n| openrr_version(n).is_some()).map(|n| {
-                    let (v, p) = openrr_version(&n).unwrap();
-                    let base = v.iter().map(u32::to_string).collect::<Vec<_>>().join(".");
-                    if p > 0 { format!("{base}plus{p}") } else { base }
-                }));
-            for e in walkdir::WalkDir::new(&o).min_depth(1) {
-                let e = e?;
-                if !e.file_type().is_file() {
-                    continue;
-                }
-                let rel = e.path().strip_prefix(&o)?;
-                ensure!(!is_nvidia_runtime(&e.file_name().to_string_lossy()), "{} carries {}; refusing", z.display(), rel.display());
-                let dest = out.join(rel);
-                ensure!(!dest.exists(), "OpenRR's {} would overwrite a file from Mochi's package", rel.display());
-                copy_file(e.path(), &dest)?;
-            }
-            notes.push(format!(
-                "OpenRR {}: RR on RDNA4 when the game asks for DLSS Ray Reconstruction and has nvngx_dlssd.dll {}",
-                openrr_ver.as_deref().unwrap_or("(version unknown)"),
-                openrr_dlssd_versions(openrr_ver.as_deref()).join(" or ")
-            ));
-        }
+        // the RR plugin: OtterRR, OpenRR-ASI or upstream OpenRR's own
+        let rr = match &parts.openrr {
+            Some(z) => Some(add_rr_plugin(z, &tmp.join("rr"), out, &mut notes)?),
+            None => None,
+        };
         if let Some(d) = &parts.dlssd {
             let data = std::fs::read(d)?;
-            let want = openrr_dlssd_versions(openrr_ver.as_deref());
+            let want = match &rr {
+                Some((kind, v)) => rr_dlssd_versions(*kind, v.as_deref()),
+                None => vec!["310.9.1"],
+            };
             let got = file_version(&data).unwrap_or_default();
             ensure!(
-                want.contains(&got.as_str()),
+                dlssd_version_ok(&got, &want),
                 "{} is nvngx_dlssd.dll {}; {}",
                 d.display(),
                 if got.is_empty() { "of unknown version" } else { &got },
-                match openrr_ver.as_deref() {
-                    Some(v) => format!("OpenRR {v} reads its weights from {} only", want.join(" or ")),
-                    None => format!("without --openrr kitbash takes only {}, the version every OpenRR reads", want.join(" or ")),
+                match &rr {
+                    Some((kind, v)) => format!("{} {} reads its weights from {} only", kind.label(), v.as_deref().unwrap_or("(version unknown)"), want.join(" or ")),
+                    None => format!("without --openrr kitbash takes only {}, the version every RR plugin reads", want.join(" or ")),
                 }
             );
             match authenticode::check_bytes(&data)? {
@@ -400,6 +509,140 @@ pub fn assemble(parts: &Parts, out: &Path) -> Result<Vec<String>> {
     Ok(notes)
 }
 
+/// `layoutSchema` from the package's `compat.json` (DLSSNR-AMD 0.1.1 and newer); None when the package has none.
+fn package_layout_schema(pkg: &Path) -> Result<Option<u64>> {
+    let Ok(text) = std::fs::read_to_string(pkg.join("compat.json")) else { return Ok(None) };
+    let v: serde_json::Value = serde_json::from_str(&text).context("compat.json in Mochi's package is not JSON")?;
+    if let Some(c) = v["component"].as_str() {
+        ensure!(c == "dlssnr", "compat.json in Mochi's package is for {c:?}, not dlssnr");
+    }
+    Ok(v["layoutSchema"].as_u64())
+}
+
+/// Files at the top of an RR release zip that are its licence and notices: they go to `OptiScaler/Licenses/`
+/// with the project's name in front, like OptiScaler's own.
+fn is_notice_file(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    ["license", "licence", "copying", "notice", "third_party", "third-party", "theautomatic-permission", "mit-permission"].iter().any(|p| n.starts_with(p))
+}
+
+/// Check the files a release's own `SHA256SUMS.txt` lists (`HEX  path` or `HEX *path` lines; a line naming a file
+/// outside the folder is refused). Every listed file must be there and match. Returns how many were checked.
+fn verify_sums(root: &Path) -> Result<usize> {
+    let Ok(text) = std::fs::read_to_string(root.join("SHA256SUMS.txt")) else { return Ok(0) };
+    let mut n = 0;
+    for l in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let (hex, path) = l.split_once(char::is_whitespace).with_context(|| format!("SHA256SUMS.txt: unreadable line {l:?}"))?;
+        let path = path.trim().trim_start_matches('*').replace('\\', "/");
+        ensure!(hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit()), "SHA256SUMS.txt: {hex:?} is not a SHA-256");
+        ensure!(!path.starts_with('/') && !path.split('/').any(|c| c == ".."), "SHA256SUMS.txt lists {path}; refusing");
+        let f = root.join(&path);
+        ensure!(f.is_file(), "SHA256SUMS.txt lists {path}, which the zip does not have");
+        ensure!(store::sha256_file(&f)?.eq_ignore_ascii_case(hex), "{path} does not match the zip's own SHA256SUMS.txt");
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// Unpack an RR plugin release zip into `tmp` and copy it into the pack `out` in the game-folder layout:
+///
+/// * OtterRR / OpenRR-ASI zips already have it (`OptiScaler/plugins/<plugin>.asi`, the data folder, the ini);
+/// * upstream OpenRR's `openrr-amd-asi-*.zip` keeps the plugin in `plugins/` at the top: it goes to
+///   `OptiScaler/plugins/` (OptiScaler's own plugins folder, `[Plugins] Path=auto`); its LICENSE and notices go to
+///   `OptiScaler/Licenses/OpenRR_*`, and every file its `SHA256SUMS.txt` lists is checked first.
+///
+/// Nothing from NVIDIA may be in the zip, and nothing may overwrite a file already in the pack. Returns the kind and
+/// the plugin's version.
+fn add_rr_plugin(zip: &Path, tmp: &Path, out: &Path, notes: &mut Vec<String>) -> Result<(RrKind, Option<String>)> {
+    bsdtar_x(zip, tmp)?;
+    let has = |p: &str| tmp.join(p).is_file();
+    let otter = has("OptiScaler/plugins/OtterRR.asi");
+    let asi_old = has("OptiScaler/plugins/openrr-amd.asi");
+    let asi_top = has("plugins/openrr-amd.asi");
+    ensure!(
+        [otter, asi_old, asi_top].iter().filter(|x| **x).count() == 1,
+        "{} {}",
+        zip.display(),
+        if otter || asi_old || asi_top {
+            "carries more than one RR plugin; refusing (OtterRR's README: remove openrr-amd.asi when moving to OtterRR)"
+        } else {
+            "is not an RR plugin release (no OptiScaler/plugins/OtterRR.asi, OptiScaler/plugins/openrr-amd.asi or plugins/openrr-amd.asi)"
+        }
+    );
+    let plugin_src = if otter { "OptiScaler/plugins/OtterRR.asi" } else if asi_old { "OptiScaler/plugins/openrr-amd.asi" } else { "plugins/openrr-amd.asi" };
+    let data = std::fs::read(tmp.join(plugin_src))?;
+    let version = file_version(&data).or_else(|| {
+        zip.file_name().map(|n| n.to_string_lossy().to_string()).and_then(|n| openrr_version(&n).map(|(v, p)| {
+            let base = v.iter().map(u32::to_string).collect::<Vec<_>>().join(".");
+            if p > 0 { format!("{base}plus{p}") } else { base }
+        }))
+    });
+    let product = pe::version_string(&data, "ProductName");
+    let kind = if otter {
+        RrKind::Otterrr
+    } else if asi_top {
+        RrKind::Openrr
+    } else {
+        openrr_amd_kind(version.as_deref(), product.as_deref())
+    };
+    let checked = verify_sums(tmp)?;
+    let (data_dir, ini) = kind.data();
+    let licence_prefix = match kind {
+        RrKind::Otterrr => "OtterRR",
+        RrKind::OpenrrAsi => "OpenRR-ASI",
+        RrKind::Openrr => "OpenRR",
+    };
+    let mut other = Vec::new();
+    for e in walkdir::WalkDir::new(tmp).min_depth(1) {
+        let e = e?;
+        if !e.file_type().is_file() {
+            continue;
+        }
+        let rel = e.path().strip_prefix(tmp)?.to_string_lossy().replace('\\', "/");
+        let name = e.file_name().to_string_lossy().to_string();
+        ensure!(!is_nvidia_runtime(&name), "{} carries {rel}; refusing", zip.display());
+        let top = !rel.contains('/');
+        let dest = if rel == "SHA256SUMS.txt" {
+            continue;
+        } else if let Some(r) = rel.strip_prefix("plugins/").filter(|_| asi_top) {
+            format!("OptiScaler/plugins/{r}")
+        } else if top && is_notice_file(&name) {
+            format!("OptiScaler/Licenses/{licence_prefix}_{name}")
+        } else if top && name != ini {
+            other.push(rel.clone());
+            rel
+        } else {
+            rel
+        };
+        ensure!(!out.join(&dest).exists(), "the RR plugin's {dest} would overwrite a file already in the pack");
+        copy_file(e.path(), &out.join(&dest))?;
+    }
+    ensure!(out.join(data_dir).is_dir(), "{} has no {data_dir}/ folder: the plugin can't find its kernels without it", zip.display());
+    let want = rr_dlssd_versions(kind, version.as_deref());
+    notes.push(format!(
+        "{} {}: Ray Reconstruction when the game asks for DLSS RR and has nvngx_dlssd.dll {} (your own copy; kitbash never ships it)",
+        kind.label(),
+        version.as_deref().unwrap_or("(version unknown)"),
+        want.join(" or ")
+    ));
+    if checked > 0 {
+        notes.push(format!("{checked} files of the RR zip match its own SHA256SUMS.txt"));
+    }
+    if !other.is_empty() {
+        other.sort();
+        notes.push(format!("other files at the top of the RR zip, copied beside OptiScaler.dll: {}", other.join(", ")));
+    }
+    match kind {
+        RrKind::Otterrr | RrKind::OpenrrAsi => notes.push(format!(
+            "{} is PolyForm Noncommercial 1.0.0: personal, noncommercial use only; its notices are in {}",
+            kind.label(),
+            if kind == RrKind::Otterrr { "OtterRR/OtterRR_NOTICE.txt" } else { "the zip" }
+        )),
+        RrKind::Openrr => notes.push("OpenRR is GPL-3.0-or-later (0.1.8 and newer): its LICENSE is in OptiScaler/Licenses/".into()),
+    }
+    Ok((kind, version))
+}
+
 // ---------- what a pack (or an assembled folder) can run ----------
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -415,9 +658,14 @@ pub struct NetworkState {
 pub struct PackInfo {
     pub dir: PathBuf,
     pub optiscaler: Option<String>,
+    /// The pack carries Mochi's NR plugin (`OptiScaler/plugins/dlssnr-amd.asi`).
+    pub nr: bool,
+    /// The RR plugin the pack carries (`otterrr`, `openrr-asi`, `openrr`); None without one.
+    pub rr: Option<RrKind>,
+    /// The RR plugin's version (kept under its kitbash 0.2.0 name).
     pub openrr: Option<String>,
     pub dlssd: Option<String>,
-    /// The dlssd versions this OpenRR reads (empty without OpenRR).
+    /// The dlssd versions (first three parts) this RR plugin reads (empty without one).
     pub dlssd_ok_for_openrr: Vec<String>,
     /// `[Network] Model` in the pack's dlssnr-amd.ini.
     pub start_model: Option<String>,
@@ -490,21 +738,80 @@ fn network_state(dir: &Path, name: &str) -> NetworkState {
     NetworkState { name: name.into(), ready, detail: detail.join("; ") }
 }
 
-/// Read what an NR pack folder carries: OptiScaler / OpenRR / dlssd versions, and for every network
+/// Warnings about the RR plugins in one plugins folder (`names` = the `.asi` file names there):
+/// two RR plugins at once, and an RR plugin renamed to load late (OtterRR's README: never `*-loadlate.asi`).
+pub fn rr_plugin_warnings(names: &[String]) -> Vec<String> {
+    let low: Vec<String> = names.iter().map(|n| n.to_ascii_lowercase()).collect();
+    let is_rr = |n: &str| n.starts_with("otterrr") || n.starts_with("openrr-amd");
+    let rr: Vec<&String> = low.iter().filter(|n| is_rr(n)).collect();
+    let mut w = Vec::new();
+    if rr.len() > 1 {
+        w.push(format!(
+            "more than one RR plugin ({}): only one may load. Moving to OtterRR, remove openrr-amd.asi, the openrr-amd/ folder and openrr-ngx-host.dll (OtterRR's README)",
+            rr.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
+        ));
+    }
+    for n in rr.iter().filter(|n| n.contains("-loadlate")) {
+        w.push(format!("{n}: an RR plugin must not load late (rename it without -loadlate); it misses the device start-up"));
+    }
+    w
+}
+
+/// Read what an NR/RR pack folder carries: OptiScaler / RR plugin / dlssd versions, and for every network
 /// its `dlssnr-amd.ini` offers whether the weights are there. Reads files only.
 pub fn pack_info(dir: &Path) -> Result<PackInfo> {
-    ensure!(dir.join("OptiScaler/plugins/dlssnr-amd.asi").is_file(), "{} is not an NR pack (no OptiScaler/plugins/dlssnr-amd.asi)", dir.display());
+    let plugins = dir.join("OptiScaler/plugins");
+    let nr = plugins.join("dlssnr-amd.asi").is_file();
+    let otter = plugins.join(OTTERRR_ASI);
+    let openrr_amd = plugins.join(OPENRR_ASI);
+    ensure!(
+        dir.join("OptiScaler.dll").is_file() && (nr || otter.is_file() || openrr_amd.is_file()),
+        "{} is not an NR/RR pack (no OptiScaler.dll with OptiScaler/plugins/dlssnr-amd.asi, {OTTERRR_ASI} or {OPENRR_ASI})",
+        dir.display()
+    );
     let ver = |p: &Path| std::fs::read(p).ok().and_then(|d| file_version(&d));
     let optiscaler = ver(&dir.join("OptiScaler.dll")).or_else(|| dir.join("OptiScaler.dll").is_file().then(|| "present (no version resource)".into()));
-    let openrr = dir.join("OptiScaler/plugins/openrr-amd.asi").is_file().then(|| ver(&dir.join("OptiScaler/plugins/openrr-amd.asi")).unwrap_or_else(|| "unknown".into()));
+    let mut warnings = Vec::new();
+    let (rr, openrr) = if otter.is_file() {
+        (Some(RrKind::Otterrr), Some(ver(&otter).unwrap_or_else(|| "unknown".into())))
+    } else if openrr_amd.is_file() {
+        let data = std::fs::read(&openrr_amd).unwrap_or_default();
+        let v = file_version(&data);
+        // `nr assemble` files upstream OpenRR's LICENSE as OpenRR_LICENSE: a hint when the plugin has no version
+        let kind = if v.is_none() && dir.join("OptiScaler/Licenses/OpenRR_LICENSE").is_file() {
+            RrKind::Openrr
+        } else {
+            openrr_amd_kind(v.as_deref(), pe::version_string(&data, "ProductName").as_deref())
+        };
+        (Some(kind), Some(v.unwrap_or_else(|| "unknown".into())))
+    } else {
+        (None, None)
+    };
+    let names: Vec<String> = std::fs::read_dir(&plugins)
+        .map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.to_ascii_lowercase().ends_with(".asi")).collect())
+        .unwrap_or_default();
+    warnings.extend(rr_plugin_warnings(&names));
+    if let Some(k) = rr {
+        let (data_dir, _) = k.data();
+        if !dir.join(data_dir).is_dir() {
+            warnings.push(format!("{} without its {data_dir}/ folder: it can't load its kernels", k.plugin()));
+        }
+    }
+    let opti_ini = std::fs::read_to_string(dir.join("OptiScaler.ini")).unwrap_or_default();
+    let load = optiscaler::parse_ini(&opti_ini)
+        .into_iter()
+        .find(|k| k.section.eq_ignore_ascii_case("Plugins") && k.name.eq_ignore_ascii_case("LoadAsiPlugins"))
+        .map(|k| k.value);
+    if !load.as_deref().is_some_and(|v| v.eq_ignore_ascii_case("true")) {
+        warnings.push(format!("OptiScaler.ini has [Plugins] LoadAsiPlugins={}: OptiScaler loads no plugin", load.as_deref().unwrap_or("(missing)")));
+    }
     let dlssd = dir.join("nvngx_dlssd.dll").is_file().then(|| ver(&dir.join("nvngx_dlssd.dll")).unwrap_or_else(|| "unknown".into()));
     let ini = std::fs::read_to_string(dir.join("dlssnr-amd.ini")).unwrap_or_default();
     let (mut nets, start_model) = ini_networks(&ini);
-    if nets.is_empty() {
+    if nets.is_empty() && nr {
         nets = MODEL_FILES.iter().filter(|f| !f.contains("_INT4")).map(|f| f.trim_end_matches(".bin").to_string()).collect();
     }
     let networks: Vec<NetworkState> = nets.iter().map(|n| network_state(dir, n)).collect();
-    let mut warnings = Vec::new();
     if let Some(m) = &start_model {
         match networks.iter().find(|n| &n.name == m) {
             Some(n) if !n.ready => warnings.push(format!("dlssnr-amd.ini starts with {m}, which can't run: {}", n.detail)),
@@ -516,13 +823,14 @@ pub fn pack_info(dir: &Path) -> Result<PackInfo> {
     if !missing.is_empty() {
         warnings.push(format!("greyed out in game (no weights): {}", missing.join(", ")));
     }
-    let dlssd_ok_for_openrr: Vec<String> = openrr.as_ref().map(|v| openrr_dlssd_versions(Some(v)).into_iter().map(String::from).collect()).unwrap_or_default();
-    if let (Some(_), Some(d)) = (&openrr, &dlssd) {
-        if !dlssd_ok_for_openrr.contains(d) {
-            warnings.push(format!("nvngx_dlssd.dll {d} is not one OpenRR reads ({})", dlssd_ok_for_openrr.join(", ")));
+    let dlssd_ok_for_openrr: Vec<String> = rr.map(|k| rr_dlssd_versions(k, openrr.as_deref()).into_iter().map(String::from).collect()).unwrap_or_default();
+    if let (Some(k), Some(d)) = (rr, &dlssd) {
+        let want: Vec<&str> = dlssd_ok_for_openrr.iter().map(String::as_str).collect();
+        if !dlssd_version_ok(d, &want) {
+            warnings.push(format!("nvngx_dlssd.dll {d} is not one {} reads ({})", k.label(), want.join(", ")));
         }
     }
-    Ok(PackInfo { dir: dir.to_path_buf(), optiscaler, openrr, dlssd, dlssd_ok_for_openrr, start_model, networks, warnings })
+    Ok(PackInfo { dir: dir.to_path_buf(), optiscaler, nr, rr, openrr, dlssd, dlssd_ok_for_openrr, start_model, networks, warnings })
 }
 
 // ---------- GOverlay export ----------
@@ -588,17 +896,19 @@ fn is_under(p: &Path, root: &Path) -> bool {
 
 /// Write an NR pack folder in the layout GOverlay's DLSS-NR mode (bgmod `UPSCALER_TYPE=4`) reads:
 ///
-/// * `dlss-nr-rdna4/optiscaler/release/{OptiScaler.dll, OptiScaler.ini, OptiScaler/}` (with
-///   `openrr-amd.asi` in `OptiScaler/plugins/`; `dlssnr-amd.asi` goes to `optiscaler/asi/`)
+/// * `dlss-nr-rdna4/optiscaler/release/{OptiScaler.dll, OptiScaler.ini, OptiScaler/}` (`dlssnr-amd.asi` goes to
+///   `optiscaler/asi/`)
 /// * `dlss-nr-rdna4/optiscaler/asi/{dlssnr-amd.asi, nr_present_probe.exe}`, `optiscaler/vulkan-1.dll`
 /// * `dlss-nr-rdna4/dlssnr-amd/` (shaders, levels, OPTIMIZED and INT4 weights; bgmod copies it whole)
-/// * `dlss-nr-rdna4/ini/dlssnr-amd-optiscaler[-renodx].ini`, `dlss-nr-rdna4/openrr-shared/openrr-amd{,.ini}`
+/// * `dlss-nr-rdna4/ini/dlssnr-amd-optiscaler[-renodx].ini`
 /// * `dlss-nr-rdna4/<FSR/XeSS loose files>` (copies from `OptiScaler/`)
 /// * `dlss-nr-models/{CC_SMALL_FP8,CC_SILVER_AARDWOLD}.bin` (bgmod reads the two base models there)
 /// * `EXPORT.txt`: what is where, SHA-256 of every file, and how to put it in place by hand.
 ///
-/// NVIDIA DLLs, fakenvapi and `goverlay.vars` are never written. `out` must not exist (or be
-/// empty) and must not be inside GOverlay's data folder: putting it in place is the user's step.
+/// NVIDIA DLLs, fakenvapi and `goverlay.vars` are never written. The RR plugin is left out (any kind): GOverlay 2.1's
+/// bgmod copies `optiscaler/release/OptiScaler/` into games but none of an RR plugin's data folder or ini, so a plugin
+/// in the export would load without its kernels. `out` must not exist (or be empty) and must not be inside GOverlay's
+/// data folder: putting it in place is the user's step.
 pub fn export_goverlay(pack: &Path, out: &Path, label: &str) -> Result<Vec<String>> {
     export_goverlay_to(pack, out, label, &goverlay_roots())
 }
@@ -607,6 +917,8 @@ fn export_goverlay_to(pack: &Path, out: &Path, label: &str, forbidden: &[PathBuf
     ensure!(!forbidden.iter().any(|g| is_under(out, g)), "{} is inside GOverlay's own folder; export somewhere else and copy it in by hand (see EXPORT.txt)", out.display());
     ensure!(!out.exists() || std::fs::read_dir(out)?.next().is_none(), "{} already exists and is not empty", out.display());
     let info = pack_info(pack)?;
+    ensure!(info.nr, "{} has no NR plugin (dlssnr-amd.asi); GOverlay's DLSS-NR mode has nothing to take from it", pack.display());
+    let rr_files: Vec<String> = ["OtterRR.asi", "openrr-amd.asi"].iter().map(|f| format!("OptiScaler/plugins/{f}").to_ascii_lowercase()).collect();
     let root = out.join("dlss-nr-rdna4");
     let models = out.join("dlss-nr-models");
     let mut notes = Vec::new();
@@ -619,6 +931,9 @@ fn export_goverlay_to(pack: &Path, out: &Path, label: &str, forbidden: &[PathBuf
                 continue;
             }
             let r = e.path().strip_prefix(pack)?;
+            if rr_files.contains(&r.to_string_lossy().to_ascii_lowercase()) {
+                continue;
+            }
             if r == Path::new("OptiScaler/plugins/dlssnr-amd.asi") {
                 copy_file(e.path(), &root.join("optiscaler/asi/dlssnr-amd.asi"))?;
             } else {
@@ -650,11 +965,13 @@ fn export_goverlay_to(pack: &Path, out: &Path, label: &str, forbidden: &[PathBuf
             std::fs::write(root.join("ini").join(style), &ini)?;
             notes.push(format!("the pack's dlssnr-amd.ini is in ini/{style}; GOverlay's global dlssnr-amd.ini (with your tuning) is not touched"));
         }
-        if pack.join("openrr-amd").is_dir() {
-            copy_tree(&pack.join("openrr-amd"), &root.join("openrr-shared/openrr-amd"))?;
-            if pack.join("openrr-amd.ini").is_file() {
-                copy_file(&pack.join("openrr-amd.ini"), &root.join("openrr-shared/openrr-amd.ini"))?;
-            }
+        if let Some(k) = info.rr {
+            notes.push(format!(
+                "{} is not in the export: GOverlay's DLSS-NR mode (2.1) deploys no RR plugin data ({}/, {}); install the pack with kitbash instead, or add the plugin by hand as its README says",
+                k.label(),
+                k.data().0,
+                k.data().1
+            ));
         }
         for f in GOVERLAY_ROOT_COPIES {
             if pack.join("OptiScaler").join(f).is_file() {
@@ -669,13 +986,18 @@ fn export_goverlay_to(pack: &Path, out: &Path, label: &str, forbidden: &[PathBuf
         }
         let mut lines = vec![
             format!("kitbash export of {label} for GOverlay's DLSS-NR mode (bgmod UPSCALER_TYPE=4)"),
-            format!("OptiScaler {} | OpenRR {} | networks: {}", info.optiscaler.as_deref().unwrap_or("?"), info.openrr.as_deref().unwrap_or("none"), info.networks.iter().map(|n| format!("{}{}", n.name, if n.ready { "" } else { " (NO WEIGHTS)" })).collect::<Vec<_>>().join(", ")),
+            format!(
+                "OptiScaler {} | RR plugin: {} | networks: {}",
+                info.optiscaler.as_deref().unwrap_or("?"),
+                info.rr.map(|k| format!("{} {} (not exported)", k.label(), info.openrr.as_deref().unwrap_or("?"))).unwrap_or_else(|| "none".into()),
+                info.networks.iter().map(|n| format!("{}{}", n.name, if n.ready { "" } else { " (NO WEIGHTS)" })).collect::<Vec<_>>().join(", ")
+            ),
             String::new(),
             "Put it in place BY HAND (kitbash never writes GOverlay's program or OptiScaler folders). Close GOverlay first: saving its".into(),
             "DLSS-NR page rewrites dlssnr-amd.ini, and its DLSS-NR reinstall would replace this. Then:".into(),
             "  G=~/.local/share/goverlay".into(),
             "  cp -a $G/dlss-nr-rdna4 $G/dlss-nr-rdna4.bak-$(date +%Y%m%d)   # and the same for $G/dlss-nr-models".into(),
-            "  rm -rf $G/dlss-nr-rdna4/optiscaler $G/dlss-nr-rdna4/dlssnr-amd $G/dlss-nr-rdna4/openrr-shared/openrr-amd".into(),
+            "  rm -rf $G/dlss-nr-rdna4/optiscaler $G/dlss-nr-rdna4/dlssnr-amd".into(),
             "  cp -a dlss-nr-rdna4/. $G/dlss-nr-rdna4/     # keeps GOverlay's own nvngx_*.dll, fakenvapi.dll, goverlay.vars, model-tools/".into(),
             "  cp -a dlss-nr-models/. $G/dlss-nr-models/".into(),
             "Games get it at their next bgmod launch. Merge new dlssnr-amd.ini keys into gameconfig/global/dlssnr-amd.ini by hand.".into(),
@@ -723,6 +1045,15 @@ pub fn mesa_version(driver_info: &str) -> Option<(u32, u32)> {
     Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
 }
 
+/// "Mesa 26.2.8" -> (26, 2, 8); "Mesa 27.0.0-devel (git-…)" -> (27, 0, 0); a missing patch number is 0.
+pub fn mesa_version3(driver_info: &str) -> Option<(u32, u32, u32)> {
+    let v = driver_info.split("Mesa ").nth(1)?;
+    let mut it = v.split(|c: char| !c.is_ascii_digit()).filter(|x| !x.is_empty());
+    let (a, b) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?);
+    let c = v.split_whitespace().next().unwrap_or("").split('.').nth(2).and_then(|p| p.split(|c: char| !c.is_ascii_digit()).next()).and_then(|p| p.parse().ok()).unwrap_or(0);
+    Some((a, b, c))
+}
+
 /// "GE-Proton11-11-x86_64" -> (11, 11)
 pub fn ge_proton_version(name: &str) -> Option<(u32, u32)> {
     let v = name.strip_prefix("GE-Proton")?;
@@ -741,9 +1072,9 @@ pub fn system_checks() -> Vec<Check> {
     let info = vi.lines().find(|l| l.trim_start().starts_with("driverInfo")).and_then(|l| l.split('=').nth(1)).map(str::trim).unwrap_or("").to_string();
     let radv = vi.lines().any(|l| l.contains("driverName") && l.contains("radv"));
     out.push(Check { ok: radv, what: "RADV (Mesa's AMD Vulkan driver)".into(), detail: if radv { "in use".into() } else { "not found: the Vulkan NR runs on RADV only".into() } });
-    let mv = mesa_version(&info);
-    for (need, label) in [((26, 2), "Mesa >= 26.2 (Vulkan NR)"), ((26, 3), "Mesa >= 26.3 (OpenRR under Proton)")] {
-        out.push(Check { ok: mv.is_some_and(|v| v >= need), what: label.into(), detail: if info.is_empty() { "unknown".into() } else { info.clone() } });
+    let mv3 = mesa_version3(&info);
+    for (need, label) in [((26, 2, 0), "Mesa >= 26.2 (Vulkan NR)"), ((26, 2, 8), "Mesa >= 26.2.8 (OtterRR under Proton, per its README)")] {
+        out.push(Check { ok: mv3.is_some_and(|v| v >= need), what: label.into(), detail: if info.is_empty() { "unknown".into() } else { info.clone() } });
     }
     for e in NEEDED_VK {
         let ok = vi.contains(e);
@@ -791,6 +1122,9 @@ pub struct PluginState {
     /// `[Plugins] LoadAsiPlugins` in the game's OptiScaler.ini (None: no ini).
     pub load_asi: Option<String>,
     pub plugins: Vec<Plugin>,
+    /// Problems kitbash can see: two RR plugins, an RR plugin set to load late, leftovers of OpenRR-ASI beside
+    /// OtterRR, plugins that OptiScaler is not told to load.
+    pub warnings: Vec<String>,
 }
 
 /// The `.asi` plugins OptiScaler would load for a game folder: `OptiScaler/plugins/` (the default
@@ -815,7 +1149,19 @@ pub fn plugins_in(dir: &Path) -> PluginState {
             .map(|k| k.value)
             .unwrap_or_else(|| "missing".into())
     });
-    PluginState { load_asi, plugins }
+    let mut warnings = Vec::new();
+    for sub in ["OptiScaler/plugins", "plugins"] {
+        let names: Vec<String> = plugins.iter().filter(|p| p.path.parent() == Some(dir.join(sub).as_path())).map(|p| p.name.clone()).collect();
+        warnings.extend(rr_plugin_warnings(&names));
+    }
+    let has_otter = plugins.iter().any(|p| p.name.eq_ignore_ascii_case(OTTERRR_ASI));
+    if has_otter && (dir.join("openrr-ngx-host.dll").exists() || dir.join("openrr-amd").is_dir()) {
+        warnings.push("OtterRR is here with OpenRR-ASI leftovers (openrr-amd/ or openrr-ngx-host.dll): OtterRR's README says to delete them".into());
+    }
+    if !plugins.is_empty() && load_asi.as_deref().is_some_and(|v| !v.eq_ignore_ascii_case("true")) {
+        warnings.push(format!("[Plugins] LoadAsiPlugins={}: OptiScaler loads none of these (kitbash plugins GAME --load-on)", load_asi.as_deref().unwrap_or("")));
+    }
+    PluginState { load_asi, plugins, warnings }
 }
 
 #[cfg(test)]
@@ -967,14 +1313,50 @@ mod tests {
         assert_eq!(openrr_version("OpenRR-v0.1.7.1plus-OptiScaler.zip"), Some((vec![0, 1, 7, 1], 1)));
         assert_eq!(openrr_version("0.1.7"), Some((vec![0, 1, 7], 0)));
         assert_eq!(openrr_version("openrr.zip"), None);
-        assert_eq!(openrr_dlssd_versions(None), vec!["310.9.1.0"]);
-        assert_eq!(openrr_dlssd_versions(Some("0.1.7.1plus4")), vec!["310.9.1.0"]);
-        assert_eq!(openrr_dlssd_versions(Some("0.1.7.1plus5")), vec!["310.9.1.0", "310.9.16.0"]);
-        assert_eq!(openrr_dlssd_versions(Some("OpenRR-v0.1.7.1plus6-OptiScaler.zip")), vec!["310.9.1.0", "310.9.16.0"]);
-        assert_eq!(openrr_dlssd_versions(Some("0.1.8")), vec!["310.9.1.0", "310.9.16.0"]);
-        assert_eq!(openrr_dlssd_versions(Some("0.1.7")), vec!["310.9.1.0"]);
+        assert_eq!(openrr_dlssd_versions(None), vec!["310.9.1"]);
+        assert_eq!(openrr_dlssd_versions(Some("0.1.7.1plus4")), vec!["310.9.1"]);
+        assert_eq!(openrr_dlssd_versions(Some("0.1.7.1plus5")), vec!["310.9.1", "310.9.16"]);
+        assert_eq!(openrr_dlssd_versions(Some("OpenRR-v0.1.7.1plus6-OptiScaler.zip")), vec!["310.9.1", "310.9.16"]);
+        assert_eq!(openrr_dlssd_versions(Some("0.1.8")), vec!["310.9.1", "310.9.16"]);
+        assert_eq!(openrr_dlssd_versions(Some("0.1.7")), vec!["310.9.1"]);
         // a version kitbash can't read: both, the caller says so
-        assert_eq!(openrr_dlssd_versions(Some("weird")), vec!["310.9.1.0", "310.9.16.0"]);
+        assert_eq!(openrr_dlssd_versions(Some("weird")), vec!["310.9.1", "310.9.16"]);
+        // the names OtterRR and upstream OpenRR give their zips
+        assert_eq!(openrr_version("OtterRR-v2.0.1.zip"), Some((vec![2, 0, 1], 0)));
+        assert_eq!(openrr_version("OtterRR-v1.0.3-OptiScaler.zip"), Some((vec![1, 0, 3], 0)));
+        assert_eq!(openrr_version("OtterRR-v2.0.0-alpha-OptiScaler.zip"), Some((vec![2, 0, 0], 0)));
+        assert_eq!(openrr_version("openrr-amd-asi-0.2.0.zip"), Some((vec![0, 2, 0], 0)));
+        assert_eq!(openrr_version("OpenRR-v0.1.8plus2-OptiScaler.zip"), Some((vec![0, 1, 8], 2)));
+    }
+
+    #[test]
+    fn each_rr_plugin_reads_its_own_dlssd_versions() {
+        assert_eq!(rr_dlssd_versions(RrKind::Otterrr, Some("2.0.1")), vec!["310.9.1", "310.9.16"]);
+        assert_eq!(rr_dlssd_versions(RrKind::Otterrr, None), vec!["310.9.1", "310.9.16"]);
+        assert_eq!(rr_dlssd_versions(RrKind::OpenrrAsi, Some("0.1.7.1plus3")), vec!["310.9.1"]);
+        assert_eq!(rr_dlssd_versions(RrKind::OpenrrAsi, Some("0.1.8plus2")), vec!["310.9.1", "310.9.16"]);
+        assert_eq!(rr_dlssd_versions(RrKind::Openrr, Some("0.1.8")), vec!["310.9.1", "310.9.16"]);
+        assert_eq!(rr_dlssd_versions(RrKind::Openrr, Some("0.2.0")), vec!["310.7.128", "310.9.0", "310.9.1", "310.9.16"]);
+        assert_eq!(rr_dlssd_versions(RrKind::Openrr, None), vec!["310.9.1", "310.9.16"]);
+        // the first three parts decide; the fourth (".0") does not
+        assert!(dlssd_version_ok("310.9.16.0", &["310.9.1", "310.9.16"]));
+        assert!(dlssd_version_ok("310.9.1.0", &["310.9.1"]));
+        assert!(!dlssd_version_ok("310.9.10.0", &["310.9.1"]), "310.9.10 is not 310.9.1");
+        assert!(!dlssd_version_ok("310.8.0.0", &["310.9.1", "310.9.16"]));
+        assert!(!dlssd_version_ok("", &["310.9.1"]));
+        assert!(!dlssd_version_ok("310.9", &["310.9.1"]));
+        // which openrr-amd.asi is which
+        assert_eq!(openrr_amd_kind(Some("0.2.0"), Some("OpenRR")), RrKind::Openrr);
+        assert_eq!(openrr_amd_kind(Some("0.1.8"), None), RrKind::Openrr);
+        assert_eq!(openrr_amd_kind(Some("0.1.8plus2"), Some("OpenRR")), RrKind::OpenrrAsi);
+        assert_eq!(openrr_amd_kind(Some("0.1.7.1plus6"), None), RrKind::OpenrrAsi);
+        assert_eq!(openrr_amd_kind(Some("0.1.7"), Some("OpenRR")), RrKind::OpenrrAsi);
+        assert_eq!(openrr_amd_kind(None, None), RrKind::OpenrrAsi);
+        assert_eq!(mesa_version3("Mesa 26.2.8"), Some((26, 2, 8)));
+        assert_eq!(mesa_version3("Mesa 27.0.0-devel (git-22c08cc53b)"), Some((27, 0, 0)));
+        assert_eq!(mesa_version3("Mesa 26.3"), Some((26, 3, 0)));
+        assert!(mesa_version3("Mesa 26.2.7").unwrap() < (26, 2, 8));
+        assert_eq!(mesa_version3("AMD proprietary"), None);
     }
 
     #[test]
@@ -1000,6 +1382,205 @@ mod tests {
     }
 
     /// A fake of Mochi's 0.1.x Linux package (renamed int4 levels, per-network delta folders).
+    /// Zip the files `files` (relative path, contents) with bsdtar; None when bsdtar is not installed.
+    fn zip_of(root: &Path, name: &str, files: &[(&str, &str)]) -> Option<PathBuf> {
+        let src = root.join(format!("{name}.src"));
+        for (p, s) in files {
+            let f = src.join(p);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, s).unwrap();
+        }
+        let zip = root.join(name);
+        let st = Command::new("bsdtar").arg("-a").arg("-cf").arg(&zip).arg("-C").arg(&src).arg(".").status();
+        st.is_ok_and(|s| s.success()).then_some(zip)
+    }
+
+    /// DLSSNR-AMD 0.1.1-alpha-hotfix: no top folder, `compat.json`, `OptiScaler_SOURCE.txt`, a performance tier.
+    fn fake_mochi_011(root: &Path) -> PathBuf {
+        let pkg = root.join("pkg011");
+        let w = |p: &str, s: &str| {
+            let f = pkg.join(p);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, s).unwrap();
+        };
+        w("compat.json", r#"{"component":"dlssnr","layoutSchema":1}"#);
+        w("README.txt", "r");
+        w("install.sh", "#!/bin/sh\n");
+        w("lumenite.py", "py");
+        w("model-tools/x.py", "py");
+        w("reshade/a.fx", "fx");
+        w("vulkan/x.json", "{}");
+        w("optiscaler/release/OptiScaler.dll", "opti-1127");
+        w("optiscaler/release/OptiScaler.ini", "[Menu]\nFGShortcutKey=auto\n[Plugins]\nLoadAsiPlugins=auto\n");
+        w("optiscaler/release/OptiScaler/libxess.dll", "x");
+        w("optiscaler/release/OptiScaler/amd_fidelityfx_upscaler_dx12.dll", "ffx");
+        w("optiscaler/release/OptiScaler/plugins/.keep", "");
+        w("optiscaler/release/OptiScaler/Streamlined_fetcher_windows.bat", "@echo off");
+        w("optiscaler/OptiScaler_LICENSE.txt", "gpl");
+        w("optiscaler/OptiScaler_SOURCE.txt", "source offer");
+        w("optiscaler/asi/dlssnr-amd.asi", "asi");
+        w("optiscaler/asi/nr_present_probe.exe", "probe");
+        w("optiscaler/asi/DearImGui-LICENSE.txt", "mit");
+        w("optiscaler/asi/Inter-LICENSE.txt", "ofl");
+        w("dlssnr-amd/shaders/a.spv", "spv");
+        w("dlssnr-amd/shaders/frame-reuse/r.spv", "spv");
+        w("dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-performance/shaders/p.spv", "spv");
+        w("dlssnr-amd/lang/English.txt", "en");
+        w("CC_SMALL_FP8_OPTIMIZED/delta_weights.py", "py");
+        w("CC_SILVER_AARDWOLD_OPTIMIZED/delta_weights.py", "py");
+        w("int4/dlssnr-amd/int4/layer/VkLayer_dlssnr_int4.json", "{}");
+        w("ini/dlssnr-amd-optiscaler-renodx.ini", "[Network]\nModel = CC_SMALL_FP8\n; CC_SMALL_FP8 = a\n; CC_SILVER_AARDWOLD = b\n[RenoDX]\n");
+        w("ini/dlssnr-amd-optiscaler.ini", "[Network]\nModel = CC_SMALL_FP8\n");
+        w("ini/dlssnr-amd-addon.ini", "[Network]\n");
+        pkg
+    }
+
+    /// OtterRR v2.0.1's zip layout, with stand-in files.
+    const OTTERRR_ZIP: &[(&str, &str)] = &[
+        ("OptiScaler/plugins/OtterRR.asi", "otter"),
+        ("OtterRR.ini", "[OtterRR]\n"),
+        ("OtterRR/aco/gfx1201/k.bin", "k"),
+        ("OtterRR/shaders/s.spv", "s"),
+        ("OtterRR/patches/Balanced.json", "{}"),
+        ("OtterRR/OtterRR_LICENSE.txt", "PolyForm Noncommercial License 1.0.0"),
+        ("OtterRR/OtterRR_NOTICE.txt", "Required Notice: Copyright TheAutomatic"),
+    ];
+
+    #[test]
+    fn assemble_takes_the_011_package_and_otterrr() {
+        let d = tempfile::tempdir().unwrap();
+        let pkg = fake_mochi_011(d.path());
+        let Some(zip) = zip_of(d.path(), "OtterRR-v2.0.1.zip", OTTERRR_ZIP) else { return };
+        let out = d.path().join("out");
+        let parts = Parts { mochi: pkg.clone(), openrr: Some(zip), ..Default::default() };
+        let notes = assemble(&parts, &out).unwrap();
+        for f in [
+            "OptiScaler.dll",
+            "OptiScaler/plugins/dlssnr-amd.asi",
+            "OptiScaler/plugins/OtterRR.asi",
+            "OptiScaler/Licenses/OptiScaler_LICENSE.txt",
+            "OptiScaler/Licenses/OptiScaler_SOURCE.txt",
+            "OtterRR/OtterRR_NOTICE.txt",
+            "OtterRR/patches/Balanced.json",
+            "OtterRR.ini",
+            "dlssnr-amd/shaders/frame-reuse/r.spv",
+            "dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-performance/shaders/p.spv",
+        ] {
+            assert!(out.join(f).is_file(), "missing {f}");
+        }
+        assert!(!out.join("compat.json").exists(), "the package's compat.json is not a game file");
+        assert!(!out.join("OptiScaler/Streamlined_fetcher_windows.bat").exists(), "no NVIDIA downloader in the pack");
+        assert!(notes.iter().any(|n| n.contains("Streamlined_fetcher_windows.bat")), "{notes:?}");
+        assert!(!notes.iter().any(|n| n.contains("does not know")), "0.1.1 has no unknown entries: {notes:?}");
+        assert!(notes.iter().any(|n| n.contains("layout 1")), "{notes:?}");
+        assert!(notes.iter().any(|n| n.starts_with("OtterRR 2.0.1") && n.contains("310.9.1 or 310.9.16")), "{notes:?}");
+        assert!(notes.iter().any(|n| n.contains("PolyForm Noncommercial")));
+        let info = pack_info(&out).unwrap();
+        assert_eq!(info.rr, Some(RrKind::Otterrr));
+        assert!(info.nr);
+        assert_eq!(info.dlssd_ok_for_openrr, vec!["310.9.1", "310.9.16"]);
+        assert!(info.warnings.iter().all(|w| !w.contains("RR plugin")), "{:?}", info.warnings);
+        let st = plugins_in(&out);
+        assert_eq!(st.plugins.len(), 2);
+        assert!(st.warnings.is_empty(), "{:?}", st.warnings);
+        // OpenRR-ASI's leftovers beside OtterRR are pointed out
+        std::fs::write(out.join("OptiScaler/plugins/openrr-amd.asi"), "old").unwrap();
+        std::fs::write(out.join("openrr-ngx-host.dll"), "old").unwrap();
+        let st = plugins_in(&out);
+        assert!(st.warnings.iter().any(|w| w.contains("more than one RR plugin")), "{:?}", st.warnings);
+        assert!(st.warnings.iter().any(|w| w.contains("leftovers")), "{:?}", st.warnings);
+        assert!(pack_info(&out).unwrap().warnings.iter().any(|w| w.contains("more than one RR plugin")));
+        // and so is an RR plugin set to load late
+        std::fs::remove_file(out.join("OptiScaler/plugins/openrr-amd.asi")).unwrap();
+        std::fs::rename(out.join("OptiScaler/plugins/OtterRR.asi"), out.join("OptiScaler/plugins/OtterRR-loadlate.asi")).unwrap();
+        assert!(plugins_in(&out).warnings.iter().any(|w| w.contains("must not load late")));
+        // GOverlay export leaves OtterRR out
+        std::fs::rename(out.join("OptiScaler/plugins/OtterRR-loadlate.asi"), out.join("OptiScaler/plugins/OtterRR.asi")).unwrap();
+        let gov = d.path().join("gov");
+        std::fs::create_dir_all(&gov).unwrap();
+        let ex = d.path().join("export");
+        let n = export_goverlay_to(&out, &ex, "t", std::slice::from_ref(&gov)).unwrap();
+        assert!(n.iter().any(|x| x.starts_with("OtterRR is not in the export")), "{n:?}");
+        assert!(walkdir::WalkDir::new(&ex).into_iter().flatten().all(|e| !e.file_name().to_string_lossy().to_lowercase().contains("otterrr")));
+    }
+
+    #[test]
+    fn assemble_refuses_a_newer_package_layout_and_two_rr_plugins() {
+        let d = tempfile::tempdir().unwrap();
+        let pkg = fake_mochi_011(d.path());
+        std::fs::write(pkg.join("compat.json"), r#"{"component":"dlssnr","layoutSchema":2}"#).unwrap();
+        let e = assemble(&Parts { mochi: pkg.clone(), ..Default::default() }, &d.path().join("o1")).unwrap_err();
+        assert!(format!("{e:#}").contains("layoutSchema 2"), "{e:#}");
+        std::fs::write(pkg.join("compat.json"), r#"{"component":"something-else","layoutSchema":1}"#).unwrap();
+        assert!(assemble(&Parts { mochi: pkg.clone(), ..Default::default() }, &d.path().join("o2")).is_err());
+        std::fs::write(pkg.join("compat.json"), r#"{"component":"dlssnr","layoutSchema":1}"#).unwrap();
+        // a zip with both OtterRR and OpenRR-ASI's plugin
+        let mut both = OTTERRR_ZIP.to_vec();
+        both.push(("OptiScaler/plugins/openrr-amd.asi", "rr"));
+        let Some(zip) = zip_of(d.path(), "both.zip", &both) else { return };
+        let e = assemble(&Parts { mochi: pkg.clone(), openrr: Some(zip), ..Default::default() }, &d.path().join("o3")).unwrap_err();
+        assert!(format!("{e:#}").contains("more than one RR plugin"), "{e:#}");
+        // a zip that is no RR plugin at all
+        let zip = zip_of(d.path(), "other.zip", &[("readme.txt", "hi")]).unwrap();
+        let e = assemble(&Parts { mochi: pkg.clone(), openrr: Some(zip), ..Default::default() }, &d.path().join("o4")).unwrap_err();
+        assert!(format!("{e:#}").contains("not an RR plugin release"), "{e:#}");
+        // an OtterRR zip without its data folder
+        let zip = zip_of(d.path(), "bare.zip", &[("OptiScaler/plugins/OtterRR.asi", "o"), ("OtterRR.ini", "i")]).unwrap();
+        let e = assemble(&Parts { mochi: pkg, openrr: Some(zip), ..Default::default() }, &d.path().join("o5")).unwrap_err();
+        assert!(format!("{e:#}").contains("no OtterRR/ folder"), "{e:#}");
+    }
+
+    #[test]
+    fn assemble_maps_upstream_openrrs_plugin_zip_and_checks_its_sums() {
+        let d = tempfile::tempdir().unwrap();
+        let pkg = fake_mochi_011(d.path());
+        let sha = |s: &str| {
+            use sha2::Digest;
+            hex::encode(sha2::Sha256::digest(s.as_bytes()))
+        };
+        let sums = format!("{}  plugins/openrr-amd.asi\n{}  openrr-amd/shaders/a.spv\n", sha("rr"), sha("spv"));
+        let files = [
+            ("plugins/openrr-amd.asi", "rr"),
+            ("openrr-amd.ini", "[OpenRR]\n"),
+            ("openrr-amd/shaders/a.spv", "spv"),
+            ("LICENSE", "GPL-3.0-or-later"),
+            ("THIRD_PARTY.md", "t"),
+            ("THEAUTOMATIC-PERMISSION.md", "p"),
+            ("SHA256SUMS.txt", sums.as_str()),
+        ];
+        let Some(zip) = zip_of(d.path(), "openrr-amd-asi-0.2.0.zip", &files) else { return };
+        let out = d.path().join("out");
+        let notes = assemble(&Parts { mochi: pkg.clone(), openrr: Some(zip), ..Default::default() }, &out).unwrap();
+        for f in [
+            "OptiScaler/plugins/openrr-amd.asi",
+            "openrr-amd/shaders/a.spv",
+            "openrr-amd.ini",
+            "OptiScaler/Licenses/OpenRR_LICENSE",
+            "OptiScaler/Licenses/OpenRR_THIRD_PARTY.md",
+            "OptiScaler/Licenses/OpenRR_THEAUTOMATIC-PERMISSION.md",
+        ] {
+            assert!(out.join(f).is_file(), "missing {f}");
+        }
+        assert!(!out.join("plugins").exists() && !out.join("LICENSE").exists() && !out.join("SHA256SUMS.txt").exists());
+        assert!(notes.iter().any(|n| n.starts_with("OpenRR (upstream plugin) 0.2.0") && n.contains("310.7.128")), "{notes:?}");
+        assert!(notes.iter().any(|n| n.contains("2 files of the RR zip match")), "{notes:?}");
+        assert!(notes.iter().any(|n| n.contains("GPL-3.0-or-later")));
+        let info = pack_info(&out).unwrap();
+        assert_eq!(info.rr, Some(RrKind::Openrr));
+        // a file that does not match the zip's own SHA256SUMS.txt is refused
+        let mut bad = files.to_vec();
+        bad[2] = ("openrr-amd/shaders/a.spv", "tampered");
+        let zip = zip_of(d.path(), "openrr-amd-asi-0.2.1.zip", &bad).unwrap();
+        let e = assemble(&Parts { mochi: pkg.clone(), openrr: Some(zip), ..Default::default() }, &d.path().join("o2")).unwrap_err();
+        assert!(format!("{e:#}").contains("does not match the zip's own SHA256SUMS.txt"), "{e:#}");
+        // and so is a sums line that leaves the folder
+        let mut esc = files.to_vec();
+        let evil = format!("{}  ../outside\n", sha("x"));
+        esc[6] = ("SHA256SUMS.txt", evil.as_str());
+        let zip = zip_of(d.path(), "openrr-amd-asi-0.2.2.zip", &esc).unwrap();
+        assert!(assemble(&Parts { mochi: pkg, openrr: Some(zip), ..Default::default() }, &d.path().join("o3")).is_err());
+    }
+
     fn fake_mochi_010(root: &Path) -> PathBuf {
         let pkg = root.join("pkg/DLSSNR-AMD");
         let w = |p: &str, s: &str| {
@@ -1121,25 +1702,26 @@ mod tests {
         for f in [
             "optiscaler/release/OptiScaler.dll",
             "optiscaler/release/OptiScaler.ini",
-            "optiscaler/release/OptiScaler/plugins/openrr-amd.asi",
             "optiscaler/asi/dlssnr-amd.asi",
             "optiscaler/asi/nr_present_probe.exe",
             "optiscaler/vulkan-1.dll",
             "dlssnr-amd/CC_SMALL_FP8_OPTIMIZED.bin",
             "dlssnr-amd/shaders/a.spv",
             "ini/dlssnr-amd-optiscaler-renodx.ini",
-            "openrr-shared/openrr-amd/shaders/b.spv",
-            "openrr-shared/openrr-amd.ini",
             "libxess.dll",
         ] {
             assert!(r.join(f).is_file(), "missing {f}");
         }
         assert!(!r.join("optiscaler/release/OptiScaler/plugins/dlssnr-amd.asi").exists(), "NR plugin goes to optiscaler/asi/");
+        // the RR plugin stays out: GOverlay 2.1 deploys none of its data
+        assert!(!r.join("optiscaler/release/OptiScaler/plugins/openrr-amd.asi").exists());
+        assert!(!r.join("openrr-shared").exists() && !r.join("openrr-amd").exists());
         assert!(out.join("dlss-nr-models/CC_SMALL_FP8.bin").is_file() && out.join("dlss-nr-models/CC_SILVER_AARDWOLD.bin").is_file());
         assert!(!r.join("dlssnr-amd/CC_SMALL_FP8.bin").exists(), "base models go to dlss-nr-models/");
         assert!(walkdir::WalkDir::new(&out).into_iter().flatten().all(|e| !e.file_name().to_string_lossy().starts_with("nvngx")), "no NVIDIA DLLs");
         let txt = std::fs::read_to_string(out.join("EXPORT.txt")).unwrap();
         assert!(txt.contains("dlss-nr-rdna4/optiscaler/asi/dlssnr-amd.asi") && txt.contains("BY HAND"));
+        assert!(txt.contains("RR plugin: OpenRR-ASI unknown (not exported)"), "EXPORT.txt says the RR plugin was left out");
         // a second export into the same (now full) folder is refused
         assert!(export_goverlay_to(&p, &out, "test", &forbid).is_err());
         // so is GOverlay's own folder (a temp stand-in: the test never points at the real one)

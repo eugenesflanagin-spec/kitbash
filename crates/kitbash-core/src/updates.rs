@@ -624,6 +624,10 @@ pub fn fetch_opts(a: &Available, allow_unverified: bool) -> Result<store::Pack> 
                     std::fs::remove_file(e.path())?;
                 }
             }
+            // v10 nightlies: OptiScaler/Streamlined_fetcher_windows.bat downloads NVIDIA DLLs; never in a pack
+            for gone in crate::nrpack::drop_nvidia_fetchers(&root.join("OptiScaler"))? {
+                log::line(format!("updates: {} {}: left out OptiScaler/{gone} (downloads NVIDIA files)", a.pack, a.version));
+            }
         }
         store::import(
             &root,

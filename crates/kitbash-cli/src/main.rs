@@ -99,7 +99,7 @@ enum Cmd {
     Sync,
     /// List managed games
     Status,
-    /// OptiScaler + NR/RR pack: DLSSNR-AMD (Vulkan NR) and OpenRR-ASI as OptiScaler plugins
+    /// OptiScaler + NR/RR pack: DLSSNR-AMD (Vulkan NR) and an RR plugin (OtterRR, OpenRR) as OptiScaler plugins
     #[command(subcommand)]
     Nr(NrCmd),
     /// Mesa drirc driver profiles, through drirc Profile Manager (its JSON command line)
@@ -185,24 +185,27 @@ enum DlssCmd {
 enum NrCmd {
     /// Does this PC have what the NR/RR plugins need (RADV, Mesa, Vulkan features, RDNA4, GE-Proton)?
     System,
-    /// Download the newest official DLSSNR-AMD, OpenRR-ASI and OptiScaler-nightly release files (SHA-256 checked).
-    /// OpenRR-ASI is PolyForm Noncommercial 1.0.0: personal, noncommercial use only
+    /// Download the newest official DLSSNR-AMD, OtterRR, OpenRR plugin and OptiScaler-nightly release files
+    /// (SHA-256 checked). OtterRR is PolyForm Noncommercial 1.0.0: personal, noncommercial use only
     Fetch {
-        /// Count prereleases too (OpenRR-ASI publishes its newest builds as prereleases)
+        /// Count prereleases too (OtterRR publishes some builds as prereleases)
         #[arg(long)]
         pre: bool,
         /// Also copy each file into this folder (the download cache can be cleaned)
         #[arg(long)]
         keep: Option<PathBuf>,
     },
-    /// Lay out OptiScaler + dlssnr-amd.asi (+ openrr-amd.asi, models) as a game folder, ready for `pack import`
+    /// Lay out OptiScaler + dlssnr-amd.asi (+ an RR plugin, models) as a game folder, ready for `pack import`
     Assemble {
+        /// DLSSNR-AMD's Linux package (.tar.gz or unpacked folder; 0.0.9, 0.1.0 and 0.1.1 layouts)
         #[arg(long)]
         mochi: PathBuf,
-        #[arg(long)]
+        /// An RR plugin release zip: OtterRR (OtterRR-v*.zip), an older OpenRR-ASI build, or upstream
+        /// OpenRR's openrr-amd-asi-*.zip. One RR plugin per pack
+        #[arg(long, visible_alias = "rr")]
         openrr: Option<PathBuf>,
-        /// Your own copy of NVIDIA's nvngx_dlssd.dll, for games that ship another version
-        /// (310.9.1; OpenRR plus5 and newer also read 310.9.16). kitbash never downloads it
+        /// Your own copy of NVIDIA's nvngx_dlssd.dll, for games that ship another version (OtterRR:
+        /// 310.9.1 or 310.9.16; see `nr pack-info`). kitbash never downloads it
         #[arg(long)]
         dlssd: Option<PathBuf>,
         /// Another OptiScaler v10 build (release .7z/.zip or folder) instead of Mochi's bundled one
@@ -227,7 +230,7 @@ enum NrCmd {
         #[arg(long)]
         activate: bool,
     },
-    /// What an NR pack carries: OptiScaler/OpenRR/dlssd versions and which networks have their weights
+    /// What an NR/RR pack carries: OptiScaler, RR plugin and dlssd versions, and which networks have their weights
     PackInfo {
         /// optiscaler-nr@VERSION, VERSION, or a folder
         pack: String,
@@ -614,9 +617,12 @@ fn main() -> Result<()> {
                     println!("{}@{} is now active. Run 'kitbash sync' to move games to it.", p.id, p.version);
                 }
             } else {
+                let wp = av.iter().map(|a| a.pack.len()).max().unwrap_or(0).max(12);
+                let ws = av.iter().map(|a| a.source.len()).max().unwrap_or(0).max(22);
+                let wv = av.iter().map(|a| a.version.len()).max().unwrap_or(0).max(12);
                 for a in &av {
                     println!(
-                        "{:<12} {:<22} {:<36} {}{}",
+                        "{:<wp$} {:<ws$} {:<wv$} {}{}",
                         a.pack,
                         a.source,
                         a.version,
@@ -773,9 +779,11 @@ fn main() -> Result<()> {
                 } else {
                     println!("{label}  ({})", dir.display());
                     println!("  OptiScaler   {}", i.optiscaler.as_deref().unwrap_or("-"));
-                    println!("  OpenRR       {}", i.openrr.as_deref().unwrap_or("not in the pack"));
-                    match (&i.dlssd, i.openrr.is_some()) {
-                        (Some(d), true) => println!("  nvngx_dlssd  {d} (this OpenRR reads {})", i.dlssd_ok_for_openrr.join(" or ")),
+                    println!("  NR plugin    {}", if i.nr { "dlssnr-amd.asi" } else { "not in the pack" });
+                    let rr = i.rr.map(|k| format!("{} {}", k.label(), i.openrr.as_deref().unwrap_or("?")));
+                    println!("  RR plugin    {}", rr.as_deref().unwrap_or("not in the pack"));
+                    match (&i.dlssd, i.rr.is_some()) {
+                        (Some(d), true) => println!("  nvngx_dlssd  {d} (this RR plugin reads {})", i.dlssd_ok_for_openrr.join(" or ")),
                         (Some(d), false) => println!("  nvngx_dlssd  {d}"),
                         (None, true) => println!("  nvngx_dlssd  not in the pack: the game's own must be {}", i.dlssd_ok_for_openrr.join(" or ")),
                         (None, false) => {}
@@ -798,22 +806,27 @@ fn main() -> Result<()> {
             }
             NrCmd::Assemble { mochi, openrr, dlssd, optiscaler, lang, models, wilsjo2, out, import_as, activate } => {
                 let parts = nrpack::Parts { mochi, openrr, dlssd, models, wilsjo2_style: wilsjo2, optiscaler, lang };
-                for n in nrpack::assemble(&parts, &out)? {
+                let notes = nrpack::assemble(&parts, &out)?;
+                for n in &notes {
                     println!("- {n}");
                 }
                 println!("Assembled in {}", out.display());
                 if let Some(v) = import_as {
+                    let rr = nrpack::pack_info(&out).ok().and_then(|i| i.rr);
                     let was = store::registry()?.packs.get(nrpack::PACK_ID).map(|e| e.active.clone());
                     let p = store::import(
                         &out,
                         store::ImportOpts {
                             id: nrpack::PACK_ID.into(),
-                            name: Some("OptiScaler + DLSS-NR (Vulkan) + OpenRR".into()),
+                            name: Some("OptiScaler + DLSS-NR (Vulkan) + RR plugin".into()),
                             version: v,
                             abi: 1,
                             dll_overrides: vec![],
                             renames: Default::default(),
-                            notes: "OptiScaler v10 + dlssnr-amd.asi (+ openrr-amd.asi) (see `kitbash nr pack-info`)".into(),
+                            notes: format!(
+                                "OptiScaler v10 + dlssnr-amd.asi{} (see `kitbash nr pack-info`)",
+                                rr.map(|k| format!(" + {} ({})", k.plugin(), k.label())).unwrap_or_default()
+                            ),
                             proxy: Some("OptiScaler.dll".into()),
                         },
                     )?;
@@ -844,6 +857,9 @@ fn main() -> Result<()> {
             }
             if st.plugins.is_empty() {
                 println!("  no .asi plugins");
+            }
+            for w in &st.warnings {
+                println!("  warning: {w}");
             }
         }
         Cmd::Log { lines } => println!("{}", log::tail(lines)),
