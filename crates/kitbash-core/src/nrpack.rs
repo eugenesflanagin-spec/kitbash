@@ -362,14 +362,24 @@ pub fn is_nvidia_fetcher(name: &str) -> bool {
     name.to_ascii_lowercase().starts_with("streamlined_fetcher")
 }
 
-/// Delete the [`is_nvidia_fetcher`] scripts in `dir` (not recursive); returns their names.
-pub fn drop_nvidia_fetchers(dir: &Path) -> Result<Vec<String>> {
+/// Is this a file no pack may carry: an NVIDIA runtime ([`is_nvidia_runtime`]) or a script that downloads NVIDIA
+/// files ([`is_nvidia_fetcher`])? The one test for every download kitbash turns into a pack (GOverlay import,
+/// `updates --fetch`, `nr assemble`).
+pub fn is_nvidia_file(name: &str) -> bool {
+    is_nvidia_runtime(name) || is_nvidia_fetcher(name)
+}
+
+/// Delete every [`is_nvidia_file`] under `dir`, at any depth; returns their paths relative to `dir`, sorted.
+pub fn drop_nvidia_files(dir: &Path) -> Result<Vec<String>> {
     let mut gone = Vec::new();
-    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let n = e.file_name().to_string_lossy().to_string();
-        if is_nvidia_fetcher(&n) && e.file_type()?.is_file() {
+    if !dir.is_dir() {
+        return Ok(gone);
+    }
+    for e in walkdir::WalkDir::new(dir).min_depth(1) {
+        let e = e?;
+        if e.file_type().is_file() && is_nvidia_file(&e.file_name().to_string_lossy()) {
             std::fs::remove_file(e.path())?;
-            gone.push(n);
+            gone.push(e.path().strip_prefix(dir)?.to_string_lossy().to_string());
         }
     }
     gone.sort();
@@ -424,9 +434,9 @@ pub fn assemble(parts: &Parts, out: &Path) -> Result<Vec<String>> {
         let ini = std::fs::read_to_string(rel.join("OptiScaler.ini")).context("OptiScaler.ini in the release")?;
         std::fs::write(out.join("OptiScaler.ini"), patch_optiscaler_ini(&ini)?)?;
         copy_tree(&rel.join("OptiScaler"), &out.join("OptiScaler"))?;
-        let gone = drop_nvidia_fetchers(&out.join("OptiScaler"))?;
+        let gone = drop_nvidia_files(&out.join("OptiScaler"))?;
         if !gone.is_empty() {
-            notes.push(format!("left out of the pack: {} (downloads NVIDIA's Streamline DLLs; kitbash never fetches NVIDIA files)", gone.join(", ")));
+            notes.push(format!("left out of the pack: {} (NVIDIA files, or scripts that download NVIDIA's Streamline DLLs; kitbash never fetches NVIDIA files)", gone.join(", ")));
         }
         if rel.join("Licenses").is_dir() {
             copy_tree(&rel.join("Licenses"), &out.join("OptiScaler/Licenses"))?;
@@ -1482,6 +1492,7 @@ mod tests {
         w("optiscaler/release/OptiScaler/amd_fidelityfx_upscaler_dx12.dll", "ffx");
         w("optiscaler/release/OptiScaler/plugins/.keep", "");
         w("optiscaler/release/OptiScaler/Streamlined_fetcher_windows.bat", "@echo off");
+        w("optiscaler/release/OptiScaler/tools/Streamlined_fetcher_linux.sh", "#!/bin/sh");
         w("optiscaler/OptiScaler_LICENSE.txt", "gpl");
         w("optiscaler/OptiScaler_SOURCE.txt", "source offer");
         w("optiscaler/asi/dlssnr-amd.asi", "asi");
@@ -1536,6 +1547,8 @@ mod tests {
         }
         assert!(!out.join("compat.json").exists(), "the package's compat.json is not a game file");
         assert!(!out.join("OptiScaler/Streamlined_fetcher_windows.bat").exists(), "no NVIDIA downloader in the pack");
+        assert!(!out.join("OptiScaler/tools/Streamlined_fetcher_linux.sh").exists(), "not one folder deeper either");
+        assert!(notes.iter().any(|n| n.contains("tools/Streamlined_fetcher_linux.sh")), "{notes:?}");
         assert!(notes.iter().any(|n| n.contains("Streamlined_fetcher_windows.bat")), "{notes:?}");
         assert!(!notes.iter().any(|n| n.contains("does not know")), "0.1.1 has no unknown entries: {notes:?}");
         assert!(notes.iter().any(|n| n.contains("layout 1")), "{notes:?}");

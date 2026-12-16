@@ -74,7 +74,7 @@ fn stage_build(src: &Path, stage: &Path) -> Result<Vec<String>> {
         } else if e.file_type().is_file() {
             // NVIDIA runtimes, and (OptiScaler v10) the Windows script that downloads NVIDIA's Streamline DLLs
             let name = e.file_name().to_string_lossy();
-            if crate::nrpack::is_nvidia_runtime(&name) || crate::nrpack::is_nvidia_fetcher(&name) {
+            if crate::nrpack::is_nvidia_file(&name) {
                 skipped.push(rel.display().to_string());
                 continue;
             }

@@ -644,7 +644,37 @@ pub fn fetch(a: &Available) -> Result<store::Pack> {
 
 /// [`fetch`], with `allow_unverified` letting a download without a published
 /// SHA-256 through (the user asked for it explicitly).
+/// What `updates --fetch` leaves out of an unpacked download before importing it (deleted from `root`; returns
+/// what and why):
+///
+/// * at the top, the installer notes and scripts OptiScaler's own setup removes from the game folder
+///   (`!! EXTRACT ALL FILES TO GAME FOLDER !!`, `setup_linux.sh`, `setup_windows.bat`, `remove_optiscaler.sh`), and
+///   for a loader source (`loader` set) its `.md` notes;
+/// * at any depth, every NVIDIA runtime and every script that downloads NVIDIA files
+///   ([`crate::nrpack::is_nvidia_file`]; OptiScaler v10's `OptiScaler/Streamlined_fetcher_windows.bat`).
+pub fn prune_download(root: &Path, loader: bool) -> Result<Vec<String>> {
+    let mut gone = Vec::new();
+    for e in std::fs::read_dir(root)?.flatten() {
+        let n = e.file_name().to_string_lossy().to_lowercase();
+        let doc = loader && n.ends_with(".md") && e.path().is_file();
+        if doc || n.starts_with("!!") || ["setup_windows.bat", "setup_linux.sh", "remove_optiscaler.sh"].contains(&n.as_str()) {
+            if e.path().is_dir() {
+                std::fs::remove_dir_all(e.path())?;
+            } else {
+                std::fs::remove_file(e.path())?;
+            }
+            gone.push(format!("{} (installer note or script)", e.file_name().to_string_lossy()));
+        }
+    }
+    for f in crate::nrpack::drop_nvidia_files(root)? {
+        gone.push(format!("{f} (an NVIDIA file or downloader)"));
+    }
+    Ok(gone)
+}
+
 pub fn fetch_opts(a: &Available, allow_unverified: bool) -> Result<store::Pack> {
+    // the pack id becomes part of the staging path below; the GUI hands it over from the page
+    ensure!(store::valid_id(&a.pack), "{:?} is not a valid pack id ([A-Za-z0-9._-])", a.pack);
     ensure!(!is_raw(a), "{} is a download-only input; use `kitbash nr fetch`", a.pack);
     if a.in_store {
         store::activate(&a.pack, &a.version)?;
@@ -669,19 +699,15 @@ pub fn fetch_opts(a: &Available, allow_unverified: bool) -> Result<store::Pack> 
     let file = download(url, a.sha256.as_deref(), a.size)?;
     let stage = paths::data_dir().join(format!(".update-{}-{}", a.pack, std::process::id()));
     let r = (|| {
-        let root = if file.to_string_lossy().to_lowercase().ends_with(".dll") { file.clone() } else { unpack(&file, &stage)? };
-        // installer notes and scripts OptiScaler's own setup removes from the game folder
+        let single_dll = file.to_string_lossy().to_lowercase().ends_with(".dll");
+        if single_dll {
+            let name = file.file_name().unwrap_or_default().to_string_lossy().to_string();
+            ensure!(!crate::nrpack::is_nvidia_file(&name), "{} {}: {name} is an NVIDIA file; kitbash never imports those from a download", a.pack, a.version);
+        }
+        let root = if single_dll { file.clone() } else { unpack(&file, &stage)? };
         if root.is_dir() {
-            for e in std::fs::read_dir(&root)?.flatten() {
-                let n = e.file_name().to_string_lossy().to_lowercase();
-                let doc = src.as_ref().is_some_and(|s| s.loader.is_some()) && n.ends_with(".md") && e.path().is_file();
-                if doc || n.starts_with("!!") || ["setup_windows.bat", "setup_linux.sh", "remove_optiscaler.sh"].contains(&n.as_str()) {
-                    std::fs::remove_file(e.path())?;
-                }
-            }
-            // v10 nightlies: OptiScaler/Streamlined_fetcher_windows.bat downloads NVIDIA DLLs; never in a pack
-            for gone in crate::nrpack::drop_nvidia_fetchers(&root.join("OptiScaler"))? {
-                log::line(format!("updates: {} {}: left out OptiScaler/{gone} (downloads NVIDIA files)", a.pack, a.version));
+            for gone in prune_download(&root, src.as_ref().is_some_and(|s| s.loader.is_some()))? {
+                log::line(format!("updates: {} {}: left out {gone}", a.pack, a.version));
             }
         }
         store::import(
@@ -945,6 +971,61 @@ mod tests {
         assert!(w[0].contains("sources.json: not valid JSON"), "{w:?}");
         assert_eq!(std::fs::read_to_string(d.path().join("sources.json")).unwrap(), bad, "the file is left alone");
         assert!(!d.path().join("sources.schema").exists(), "no marker until the file is read once");
+    }
+
+    /// `updates --fetch` leaves out installer notes at the top and NVIDIA files and downloaders at any depth.
+    #[test]
+    fn fetched_downloads_are_pruned_at_any_depth() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        for (f, c) in [
+            ("OptiScaler.dll", "o"),
+            ("README.md", "notes"),
+            ("!! EXTRACT ALL FILES TO GAME FOLDER !!", ""),
+            ("setup_linux.sh", "#!/bin/sh"),
+            ("OptiScaler/libxess.dll", "x"),
+            ("OptiScaler/Streamlined_fetcher_windows.bat", "@echo off"),
+            ("OptiScaler/extra/deeper/streamlined_fetcher_linux.sh", "#!/bin/sh"),
+            ("OptiScaler/extra/nvngx_dlss.dll", "nv"),
+            ("OptiScaler/sl.interposer.dll", "sl"),
+            ("OptiScaler/fakenvapi.dll", "fake"),
+            ("docs/guide.md", "kept: not at the top"),
+        ] {
+            std::fs::create_dir_all(r.join(f).parent().unwrap()).unwrap();
+            std::fs::write(r.join(f), c).unwrap();
+        }
+        let gone = prune_download(r, true).unwrap();
+        assert_eq!(gone.len(), 7, "{gone:?}");
+        for f in ["README.md", "!! EXTRACT ALL FILES TO GAME FOLDER !!", "setup_linux.sh", "OptiScaler/Streamlined_fetcher_windows.bat", "OptiScaler/extra/deeper/streamlined_fetcher_linux.sh", "OptiScaler/extra/nvngx_dlss.dll", "OptiScaler/sl.interposer.dll"] {
+            assert!(!r.join(f).exists(), "{f} left in");
+        }
+        for f in ["OptiScaler.dll", "OptiScaler/libxess.dll", "OptiScaler/fakenvapi.dll", "docs/guide.md"] {
+            assert!(r.join(f).is_file(), "{f} removed");
+        }
+        // a source without a loader keeps its .md files
+        std::fs::write(r.join("README.md"), "notes").unwrap();
+        assert!(prune_download(r, false).unwrap().is_empty());
+        assert!(r.join("README.md").is_file());
+    }
+
+    /// The GUI hands the pack id over; one that is not a plain name is refused before anything is downloaded.
+    #[test]
+    fn fetch_refuses_a_bad_pack_id_first() {
+        let a = Available {
+            pack: "../../evil".into(),
+            source: "x".into(),
+            active: None,
+            version: "1".into(),
+            in_store: false,
+            newer: true,
+            url: Some("https://example.invalid/x.zip".into()),
+            sha256: None,
+            size: None,
+            published: None,
+            notes_url: None,
+        };
+        let e = fetch_opts(&a, true).unwrap_err();
+        assert!(format!("{e:#}").contains("not a valid pack id"), "{e:#}");
     }
 
     #[test]

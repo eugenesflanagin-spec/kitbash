@@ -48,7 +48,9 @@ seen may still work; please report what doesn't as an issue on the project's Git
 - The OptiScaler.ini editor explains `[Plugins] Path`, `LoadAsiPlugins` and `LateAsiPluginsDelay`, and the new
   `[FlipMeter]` section, and offers true/false lists for the plugin switches.
 - `OptiScaler/Streamlined_fetcher_windows.bat`, which v10 nightlies ship, is left out of assembled packs and of
-  OptiScaler packs that `updates --fetch` or `optiscaler import` (GOverlay's builds) imports. It downloads NVIDIA's
+  OptiScaler packs that `updates --fetch` or `optiscaler import` (GOverlay's builds) imports. All three use one
+  filter, at any folder depth, for NVIDIA runtimes (`nvngx*`, `sl.*`, `nvapi64.dll`) and NVIDIA downloader scripts;
+  `updates --fetch` refuses a source whose download is itself an NVIDIA DLL. It downloads NVIDIA's
   Streamline DLLs, and kitbash never fetches NVIDIA files. A folder you import yourself with `pack import` keeps what
   you give it.
 

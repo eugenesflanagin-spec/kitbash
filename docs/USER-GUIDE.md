@@ -55,7 +55,8 @@ graphics cards.
 - **It downloads nothing from NVIDIA.** DLSS files (`nvngx_dlss.dll`, `nvngx_dlssd.dll`, `nvngx_dlssg.dll`) are files
   you already have, for example from a game you own. You import them yourself (`kitbash dlss import`). OptiScaler v10
   nightlies ship a Windows script, `Streamlined_fetcher_windows.bat`, that downloads NVIDIA's Streamline DLLs: kitbash
-  leaves it out of the packs it builds, fetches and imports from GOverlay.
+  leaves it (and any NVIDIA runtime, at any folder depth) out of the packs it builds, fetches and imports from
+  GOverlay.
 - **It never makes or downloads model files.** The neural rendering plugin needs model files (`CC_*.bin`, the
   network's weights). kitbash only copies model files you already have from a folder you name ("bring your own
   models"). **You are responsible for having the right to use them.** This guide does not explain how to obtain them.
@@ -911,8 +912,9 @@ This capture was taken on 2026-12-16 on a fresh setup with no packs yet.
 - **Which file:** the release file whose name contains the source's filter. Checksum and signature side files
   (`*.sha256`, `.asc`, `.sig` …) are never picked, and a name that ends with the filter wins.
 - **An OptiScaler release with the v10 layout** imports the same way as 0.9.x. kitbash drops the installer notes and
-  scripts at the top (`!! EXTRACT ALL FILES TO GAME FOLDER !!`, `setup_linux.sh`, `setup_windows.bat`) and
-  `OptiScaler/Streamlined_fetcher_windows.bat`.
+  scripts at the top (`!! EXTRACT ALL FILES TO GAME FOLDER !!`, `setup_linux.sh`, `setup_windows.bat`), and at any
+  depth every NVIDIA runtime (`nvngx*.dll`, `sl.*`, `nvapi64.dll`) and NVIDIA downloader script
+  (`OptiScaler/Streamlined_fetcher_windows.bat`). GOverlay imports and `nr assemble` use the same filter.
 - **Changes on disk:** `--fetch` downloads to `~/.cache/kitbash/downloads/`, then imports a new store version.
 - **Undo:** `kitbash pack activate ID OLDVERSION`, then `kitbash sync`.
 - **Errors:**
@@ -1281,7 +1283,7 @@ $ kitbash nr assemble --mochi ~/kitbash-downloads/DLSSNR-AMD-Vulkan-Linux-0.1.1-
 - OtterRR 2.0.1: Ray Reconstruction when the game asks for DLSS RR and has nvngx_dlssd.dll 310.9.1 or 310.9.16 (your own copy; kitbash never ships it)
 - OtterRR is PolyForm Noncommercial 1.0.0: personal, noncommercial use only; its required notices are in OtterRR/OtterRR_NOTICE.txt
 Assembled in /home/you/packs/nr-otter
-Imported optiscaler-nr@nr-otter (1637 files).
+Imported optiscaler-nr@nr-otter (1638 files).
 It is now the active version. Install with: kitbash install GAME optiscaler-nr
 [exit 0]
 ```

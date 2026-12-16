@@ -96,7 +96,8 @@ pub fn sha256_file(p: &Path) -> Result<String> {
     Ok(hex::encode(h.finalize()))
 }
 
-fn valid_id(s: &str) -> bool {
+/// A pack id or version kitbash accepts: `[A-Za-z0-9._-]`, not `.` or `..` (it becomes a folder name).
+pub fn valid_id(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) && s != "." && s != ".."
 }
 
