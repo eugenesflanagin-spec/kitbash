@@ -665,6 +665,10 @@ launch options: %command%
   - `pack id must be [A-Za-z0-9._-]`: remove spaces and other characters.
   - `the mod has its own pack.json at the top level…`: kitbash keeps its own record under that name. Put the mod's
     files in a subfolder and import that.
+  - `… is a symbolic link; kitbash imports only plain files and folders`: a folder you import may not contain links
+    (a zip with one is refused too). Copy the real file in its place.
+  - `… has a backslash in its name…`: a file name with `\` (from a Windows zip) would be read as a folder later.
+    Rename it, or put it in a real folder.
   - A failed import leaves nothing behind in the store.
 
 ### kitbash pack list
@@ -750,7 +754,9 @@ DLL override dxgi=native,builtin set in /home/you/.local/share/Steam/steamapps/c
 | `refusing to install into …: anti-cheat present` | The game has anti-cheat. Don't mod online games. `--force` overrides. |
 | `This game already has OptiScaler (probably from GOverlay)…` | Another OptiScaler is in the game folder. Remove it first, or `--force`. |
 | `dxgi.dll is taken in …; choose another name (free: …)` | Another file already uses `dxgi.dll` (in any upper/lower case, as Wine sees it). Pick a listed name with `--as`. |
-| `… can't be placed: … is a file, not a folder` | The pack needs a folder where the game has a file of that name. | Remove or rename that file, or fix the pack. `sync` skips such a version and keeps the old one. |
+| `… can't be placed: … is a file, not a folder` | The pack needs a folder where the game has a file of that name. Remove or rename that file, or fix the pack. `sync` skips such a version and keeps the old one. |
+| `… can't be placed: the game has a folder with that name` | The other way round: a pack file would take the place of a whole game folder. kitbash never does that; fix the pack. |
+| `… can't be placed: the game folder has … and … (same name, different case)` | The game folder has two files whose names differ only in upper/lower case; Wine sees only one of them. Remove the one the game doesn't need. |
 | `… has no user.reg (start the game once with Proton first)` | The game's Proton prefix doesn't exist yet. Start the game once. |
 | `the game is running in …; close it first` | Close the game before installing. |
 | `… has no loader file marked; re-import it with --proxy <file>` | `--as` only works for loader packs. |
@@ -812,8 +818,9 @@ $ kitbash sync
   line says so, for example `1 -> 2: updated; kept your edited OptiScaler.ini in .kitbash/modified/ (the new
   version's copies are in place)`. Copy back the settings you want (`kitbash optiscaler set` is the easy way).
 - A folder of the old version that something else wrote into (for example a cache file an old plugin wrote into
-  `openrr-amd/`) is never deleted. The line ends with `left openrr-amd/ (holds files kitbash didn't place; …)`;
-  delete the folder yourself if you don't need it.
+  `openrr-amd/`) is never deleted. The line ends with `left openrr-amd/ (holds files kitbash didn't place; …)`
+  (once, in the sync that leaves it); delete the folder yourself if you don't need it. kitbash still counts it as
+  its own, so a later uninstall removes it once it is empty.
 - The GUI's Sync button shows the same lines.
 - **Undo:** activate the old version and sync again.
 

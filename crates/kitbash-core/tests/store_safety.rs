@@ -55,6 +55,28 @@ fn store_refuses_cleanly() {
     }
     assert!(!tmp.path().join("escaped.dll").exists() && !std::path::Path::new("/tmp/kitbash-abs.dll").exists());
 
+    // a folder with a symbolic link is refused like a zip with one, and a backslash in a file name (zip or folder)
+    // is refused instead of being recorded as a folder separator
+    let ml = tmp.path().join("modlink");
+    std::fs::create_dir_all(&ml).unwrap();
+    std::fs::write(ml.join("a.dll"), b"MZ").unwrap();
+    std::os::unix::fs::symlink("/etc/hostname", ml.join("passwd-link")).unwrap();
+    let e = store::import(&ml, opts("dirlink", "1")).unwrap_err();
+    assert!(format!("{e:#}").contains("symbolic link"), "{e:#}");
+    assert!(!paths::store_dir().join("dirlink").exists());
+    let mb = tmp.path().join("modbs");
+    std::fs::create_dir_all(&mb).unwrap();
+    std::fs::write(mb.join("a\\b.dll"), b"MZ").unwrap();
+    let e = store::import(&mb, opts("dirbs", "1")).unwrap_err();
+    assert!(format!("{e:#}").contains("backslash"), "{e:#}");
+    let zb = tmp.path().join("bs.zip");
+    let mut w = zip::ZipWriter::new(std::fs::File::create(&zb).unwrap());
+    w.start_file("sub\\x.dll", zip::write::SimpleFileOptions::default()).unwrap();
+    std::io::Write::write_all(&mut w, b"MZ").unwrap();
+    w.finish().unwrap();
+    assert!(store::import(&zb, opts("zipbs", "1")).is_err());
+    assert!(!paths::store_dir().join("zipbs").exists() && !paths::store_dir().join("dirbs").exists());
+
     // importing without activating keeps the active version, in one step
     let m2 = tmp.path().join("mod2");
     std::fs::create_dir_all(&m2).unwrap();

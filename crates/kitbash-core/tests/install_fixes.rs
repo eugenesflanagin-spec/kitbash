@@ -122,7 +122,13 @@ fn sync_reports_kept_edits_and_leftover_plugin_folder() {
     write(&v3, base);
     write(&v3, &[("OptiScaler/plugins/OtterRR.asi", "otter 2"), ("OtterRR/shaders/b.spv", "s")]);
     import(&v3, "nrsync", "3");
-    assert_eq!(install::sync().unwrap()[0].status, "updated");
+    assert_eq!(install::sync().unwrap()[0].status, "updated", "the leftover folder is named once, not on every sync");
+
+    // the folder stays kitbash's across syncs: once the plugin's file is gone, uninstall removes it
+    std::fs::remove_file(root.join("openrr-amd/cache.bin")).unwrap();
+    install::uninstall_dir(&root).unwrap();
+    assert!(!root.join("openrr-amd").exists(), "a folder kitbash created is not forgotten across a sync");
+    assert!(!root.join("OtterRR").exists() && !root.join("OptiScaler").exists());
 }
 
 /// Link mode with an OptiScaler v10 style pack: DLLs and plugins are links into the store, configuration files are

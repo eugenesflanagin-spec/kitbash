@@ -285,7 +285,9 @@ fn gitlab_link_in_project(url: &str, pid: u64, project: &str) -> bool {
     let enc = project.replace('/', "%2F");
     let Some(rest) = url.strip_prefix("https://gitlab.com/api/v4/projects/") else { return false };
     let Some((head, _)) = rest.split_once('/') else { return false };
-    (head == pid.to_string() || head.eq_ignore_ascii_case(&enc)) && !url.split('/').any(|c| c == ".." || c.eq_ignore_ascii_case("%2e%2e"))
+    // a `..` segment, also spelled with percent escapes (`.%2e`, `%2E.`, `..%2f`), would leave the project
+    let decoded = url.to_ascii_lowercase().replace("%2e", ".").replace("%2f", "/").replace("%5c", "/").replace('\\', "/");
+    (head == pid.to_string() || head.eq_ignore_ascii_case(&enc)) && !decoded.split('/').any(|c| c == "..")
 }
 
 fn parse_generic_url(url: &str) -> Option<(String, String, String, String)> {
@@ -297,8 +299,8 @@ fn parse_generic_url(url: &str) -> Option<(String, String, String, String)> {
     (it.next().is_none() && pid.chars().all(|c| c.is_ascii_digit())).then_some((pid, name, ver, file))
 }
 
-/// The pack sources: `<config>/sources.json` when there is one (brought up to date once, see
-/// [`load_sources_in`]), otherwise [`default_sources`].
+/// The pack sources: `<config>/sources.json` when there is one (read as written, see [`load_sources_in`]),
+/// otherwise [`default_sources`].
 pub fn sources() -> Vec<Source> {
     load_sources_in(&paths::config_dir()).0
 }
@@ -796,8 +798,8 @@ mod tests {
 
     #[test]
     fn download_checks_then_renames_and_keeps_nothing_bad() {
-        let d = tempfile::tempdir().unwrap();
-        std::env::set_var("KITBASH_HOME", d.path());
+        // the shared sandbox: a folder of this test's own would be deleted while other tests still log into it
+        crate::testutil::sandbox();
         let good = "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"; // sha256("hello world")
         let ag = http(false);
         let f = download_with(&ag, &serve_once(b"hello world", "a.bin"), Some(good), Some(11)).unwrap();
@@ -854,6 +856,11 @@ mod tests {
             "http://gitlab.com/api/v4/projects/88319462/packages/generic/a/1/x",
             "https://gitlab.com.evil.example/api/v4/projects/88319462/x",
             "https://gitlab.com/api/v4/projects/88319462/../1/packages/generic/a/1/x",
+            "https://gitlab.com/api/v4/projects/88319462/.%2e/999/packages/generic/a/1/x",
+            "https://gitlab.com/api/v4/projects/88319462/%2e./999/packages/generic/a/1/x",
+            "https://gitlab.com/api/v4/projects/88319462/%2E%2E/999/packages/generic/a/1/x",
+            "https://gitlab.com/api/v4/projects/88319462/packages/..%2f..%2f999/x",
+            "https://gitlab.com/api/v4/projects/88319462/packages/..%5C999/x",
             "https://gitlab.com/someone/else/-/uploads/abc/x.tar.gz",
         ] {
             assert!(!gitlab_link_in_project(bad, 88319462, p), "{bad}");

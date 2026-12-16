@@ -245,6 +245,27 @@ pub fn dest_parent_blockers(target: &Path, pack: &Pack) -> Vec<String> {
                 }
             }
         }
+        // the other way round: a pack file must not take the place of a whole game folder
+        if find_ci(target, &f.dest).is_some_and(|found| found.is_dir()) {
+            bad.insert(format!("{} can't be placed: the game has a folder with that name", f.dest));
+        }
+        // two game files that differ only in case: Wine sees one of them, and which one is not up to kitbash
+        let rel = Path::new(&f.dest);
+        if let (Some(name), Some(parent)) = (rel.file_name(), rel.parent()) {
+            let dir = if parent.as_os_str().is_empty() { Some(target.to_path_buf()) } else { find_ci(target, &parent.to_string_lossy()) };
+            let want = name.to_string_lossy().to_lowercase();
+            let same: Vec<String> = dir
+                .and_then(|d| std::fs::read_dir(d).ok())
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.to_lowercase() == want)
+                .collect();
+            if same.len() > 1 {
+                bad.insert(format!("{} can't be placed: the game folder has {} (same name, different case); remove one", f.dest, same.join(" and ")));
+            }
+        }
     }
     bad.into_iter().collect()
 }
@@ -488,8 +509,9 @@ fn sync_status(dir: &Path, old: &InstallState, new: &InstallState, kept: &[Strin
         .iter()
         .filter(|d| dir.join(d).is_dir())
         .filter(|d| {
+            // named once: in the sync where the old version still had files in it, not in every later one
             let pre = format!("{}/", d.to_lowercase());
-            !used.iter().any(|u| u.starts_with(&pre))
+            !used.iter().any(|u| u.starts_with(&pre)) && old.files.iter().any(|f| f.dest.to_lowercase().starts_with(&pre))
         })
         .collect();
     left.sort();
@@ -543,7 +565,21 @@ pub fn sync() -> Result<Vec<SyncResult>> {
             r.status = format!("skipped: {}", blockers.join("; "));
         } else {
             r.status = match uninstall_inner(&dir).and_then(|kept| install_inner(&dir, &s.game_key, &active, s.mode).map(|n| (kept, n))) {
-                Ok((kept, new)) => sync_status(&dir, &s, &new, &kept),
+                Ok((kept, mut new)) => {
+                    // the old version's folders that stayed (something else wrote into them) are still kitbash's:
+                    // remember them, so a later uninstall removes them once they are empty
+                    let mut carried = false;
+                    for d in &s.created_dirs {
+                        if dir.join(d).is_dir() && !new.created_dirs.iter().any(|n| n.eq_ignore_ascii_case(d)) {
+                            new.created_dirs.push(d.clone());
+                            carried = true;
+                        }
+                    }
+                    if carried {
+                        let _ = write_state(&dir, &new);
+                    }
+                    sync_status(&dir, &s, &new, &kept)
+                }
                 // put the old version back, under the proxy name it had
                 Err(e) => match store::load(&s.pack, &s.version)
                     .and_then(|old| crate::proxy::rename_for(&s.game_key, &old))
@@ -558,4 +594,47 @@ pub fn sync() -> Result<Vec<SyncResult>> {
         out.push(r);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pack_of(dests: &[&str]) -> Pack {
+        Pack {
+            id: "t".into(),
+            name: "t".into(),
+            version: "1".into(),
+            abi: 1,
+            files: dests.iter().map(|d| crate::store::PackFile { src: d.to_string(), dest: d.to_string(), sha256: String::new() }).collect(),
+            dll_overrides: vec![],
+            notes: String::new(),
+            proxy: None,
+        }
+    }
+
+    /// A pack file never displaces a game folder (any case), and a pack folder never goes where the game has a file.
+    #[test]
+    fn pack_files_and_game_folders_never_swap_places() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("Plugins")).unwrap();
+        std::fs::write(d.path().join("data"), b"x").unwrap();
+        let b = dest_parent_blockers(d.path(), &pack_of(&["plugins", "data/x.dll", "ok.dll", "Plugins/a.asi"]));
+        assert_eq!(b.len(), 2, "{b:?}");
+        assert!(b.iter().any(|m| m.starts_with("plugins can't be placed: the game has a folder")), "{b:?}");
+        assert!(b.iter().any(|m| m.contains("data is a file, not a folder")), "{b:?}");
+    }
+
+    /// A game folder with the same file name in two cases is reported instead of guessing which one Wine loads.
+    #[test]
+    fn two_case_variants_in_the_game_folder_block_the_install() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("VULKAN-1.DLL"), b"a").unwrap();
+        if std::fs::write(d.path().join("Vulkan-1.dll"), b"b").is_err() || std::fs::read_dir(d.path()).unwrap().count() < 2 {
+            return; // a case-insensitive file system can't have both
+        }
+        let b = dest_parent_blockers(d.path(), &pack_of(&["vulkan-1.dll", "other.dll"]));
+        assert_eq!(b.len(), 1, "{b:?}");
+        assert!(b[0].contains("same name, different case"), "{b:?}");
+    }
 }

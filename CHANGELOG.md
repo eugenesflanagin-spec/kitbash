@@ -70,6 +70,14 @@ seen may still work; please report what doesn't as an issue on the project's Git
   placed beside it; a pack's `plugins/` goes into the game's `Plugins/`. Uninstall restores the original names.
 - `verify-sig`, `dlss show`, the DLSS tab and `nr assemble --dlssd` no longer crash on a crafted DLL whose
   certificate table points into its headers; it is reported as malformed.
+- `pack import` refuses a folder that contains a symbolic link (it used to import it without the link, silently),
+  and a file name with a backslash (zip or folder), which would have been recorded as a folder separator.
+- Installs and syncs refuse a pack file that would take the place of a game folder, and a game folder that has the
+  same file name in two cases (Wine would see only one). A folder kitbash created that something else wrote into is
+  named once by `sync` and still removed by a later uninstall once it is empty.
+- `nr assemble` refuses an RR zip whose `SHA256SUMS.txt` is not text, and a `compat.json` whose `layoutSchema` is
+  not a whole number, instead of treating either as absent. GitLab links are checked for `..` also when it is
+  written with percent escapes (`.%2e`, `%2E%2E`).
 - `pack import` and `updates --fetch` refuse a zip with a symlink, a `../` name or an absolute name before anything
   is written, and a refused import leaves no empty `store/<id>/` folder. Tar and 7z archives (`updates --fetch`,
   `nr assemble`) are unpacked into kitbash's own staging folder first and checked afterwards: one with a symlink or

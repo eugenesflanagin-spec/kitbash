@@ -577,12 +577,19 @@ pub fn assemble(parts: &Parts, out: &Path) -> Result<Vec<String>> {
 
 /// `layoutSchema` from the package's `compat.json` (DLSSNR-AMD 0.1.1 and newer); None when the package has none.
 fn package_layout_schema(pkg: &Path) -> Result<Option<u64>> {
-    let Ok(text) = std::fs::read_to_string(pkg.join("compat.json")) else { return Ok(None) };
+    let text = match std::fs::read_to_string(pkg.join("compat.json")) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).context("compat.json in Mochi's package can't be read"),
+    };
     let v: serde_json::Value = serde_json::from_str(&text).context("compat.json in Mochi's package is not JSON")?;
     if let Some(c) = v["component"].as_str() {
         ensure!(c == "dlssnr", "compat.json in Mochi's package is for {c:?}, not dlssnr");
     }
-    Ok(v["layoutSchema"].as_u64())
+    match &v["layoutSchema"] {
+        serde_json::Value::Null => Ok(None),
+        s => Ok(Some(s.as_u64().with_context(|| format!("compat.json in Mochi's package has layoutSchema {s}, not a whole number"))?)),
+    }
 }
 
 /// Files at the top of an RR release zip that are its licence and notices: they go to `OptiScaler/Licenses/`
@@ -595,7 +602,11 @@ fn is_notice_file(name: &str) -> bool {
 /// Check the files a release's own `SHA256SUMS.txt` lists (`HEX  path` or `HEX *path` lines; a line naming a file
 /// outside the folder is refused). Every listed file must be there and match. Returns how many were checked.
 fn verify_sums(root: &Path) -> Result<usize> {
-    let Ok(text) = std::fs::read_to_string(root.join("SHA256SUMS.txt")) else { return Ok(0) };
+    let text = match std::fs::read_to_string(root.join("SHA256SUMS.txt")) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e).context("the RR zip's SHA256SUMS.txt can't be read as text; refusing"),
+    };
     let mut n = 0;
     for l in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         let (hex, path) = l.split_once(char::is_whitespace).with_context(|| format!("SHA256SUMS.txt: unreadable line {l:?}"))?;
@@ -1542,6 +1553,24 @@ mod tests {
         ("OtterRR/OtterRR_LICENSE.txt", "PolyForm Noncommercial License 1.0.0"),
         ("OtterRR/OtterRR_NOTICE.txt", "Required Notice: Copyright TheAutomatic"),
     ];
+
+    /// A sums file that is there but not text, and a layoutSchema that is not a number, are errors, not "none".
+    #[test]
+    fn unreadable_sums_and_odd_layout_schema_are_errors() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(verify_sums(d.path()).unwrap(), 0, "no file: nothing to check");
+        std::fs::write(d.path().join("SHA256SUMS.txt"), [0xffu8, 0xfe, 0x00, 0x41]).unwrap();
+        assert!(format!("{:#}", verify_sums(d.path()).unwrap_err()).contains("can't be read as text"));
+        assert_eq!(package_layout_schema(d.path()).unwrap(), None, "no compat.json");
+        std::fs::write(d.path().join("compat.json"), r#"{"component":"dlssnr"}"#).unwrap();
+        assert_eq!(package_layout_schema(d.path()).unwrap(), None);
+        std::fs::write(d.path().join("compat.json"), r#"{"component":"dlssnr","layoutSchema":1}"#).unwrap();
+        assert_eq!(package_layout_schema(d.path()).unwrap(), Some(1));
+        for odd in [r#""1""#, "1.5", "-1"] {
+            std::fs::write(d.path().join("compat.json"), format!(r#"{{"component":"dlssnr","layoutSchema":{odd}}}"#)).unwrap();
+            assert!(format!("{:#}", package_layout_schema(d.path()).unwrap_err()).contains("not a whole number"), "{odd}");
+        }
+    }
 
     /// Downloader scripts outside OptiScaler's own tree (in the RR zip, at its top, in Mochi's data folder) are left
     /// out of the pack too.

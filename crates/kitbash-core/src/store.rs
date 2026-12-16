@@ -157,6 +157,8 @@ pub fn import_with(source: &Path, o: ImportOpts, activate: bool) -> Result<Pack>
                 let e = e?;
                 let rel = e.path().strip_prefix(source)?;
                 let to = staging.join(rel);
+                // like a zip with a symlink: refused, rather than imported without it
+                ensure!(!e.path_is_symlink(), "{} is a symbolic link; kitbash imports only plain files and folders", rel.display());
                 if e.file_type().is_dir() {
                     std::fs::create_dir_all(&to)?;
                 } else if e.file_type().is_file() {
@@ -188,7 +190,10 @@ pub fn import_with(source: &Path, o: ImportOpts, activate: bool) -> Result<Pack>
             if !e.file_type().is_file() {
                 continue;
             }
-            let src = e.path().strip_prefix(&staging)?.to_string_lossy().replace('\\', "/");
+            let src = e.path().strip_prefix(&staging)?.to_string_lossy().to_string();
+            // a backslash in a Linux file name would be read as a folder separator later (the game is a Windows
+            // program); the file would then not be found at install
+            ensure!(!src.contains('\\'), "{src:?} has a backslash in its name; rename it (or use folders) and import again");
             let dest = o.renames.get(&src).cloned().unwrap_or_else(|| src.clone());
             files.push(PackFile { sha256: sha256_file(e.path())?, src, dest });
         }

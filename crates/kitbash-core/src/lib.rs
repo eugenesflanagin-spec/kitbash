@@ -31,13 +31,19 @@ pub use store::{Pack, PackFile};
 pub(crate) mod testutil {
     use std::io::Write;
 
-    /// Point KITBASH_HOME at a temporary folder for the whole test process when no test has set it yet, so a
-    /// test that logs or writes config never reaches the real ~/.local/state or ~/.config.
+    /// Point KITBASH_HOME at a folder for the whole test process when no test has set it yet, so a test that logs
+    /// or writes config never reaches the real ~/.local/state or ~/.config. The folder is under the build's
+    /// `target/` (one per test process), not in /tmp, so `cargo clean` removes what a run leaves.
     pub fn sandbox() {
-        static HOME: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
-        let d = HOME.get_or_init(|| tempfile::tempdir().unwrap());
+        static HOME: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+        let d = HOME.get_or_init(|| {
+            let d = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-home").join(std::process::id().to_string());
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            d
+        });
         if std::env::var_os("KITBASH_HOME").is_none() {
-            std::env::set_var("KITBASH_HOME", d.path());
+            std::env::set_var("KITBASH_HOME", d);
         }
     }
 
