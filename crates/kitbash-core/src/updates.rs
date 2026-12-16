@@ -638,8 +638,6 @@ pub fn fetch(a: &Available) -> Result<store::Pack> {
     fetch_opts(a, false)
 }
 
-/// [`fetch`], with `allow_unverified` letting a download without a published
-/// SHA-256 through (the user asked for it explicitly).
 /// What `updates --fetch` leaves out of an unpacked download before importing it (deleted from `root`; returns
 /// what and why):
 ///
@@ -668,18 +666,26 @@ pub fn prune_download(root: &Path, loader: bool) -> Result<Vec<String>> {
     Ok(gone)
 }
 
+/// [`fetch`], with `allow_unverified` letting a download without a published
+/// SHA-256 through (the user asked for it explicitly).
 pub fn fetch_opts(a: &Available, allow_unverified: bool) -> Result<store::Pack> {
+    fetch_report(a, allow_unverified).map(|(p, _)| p)
+}
+
+/// [`fetch_opts`], also returning what [`prune_download`] left out of the download (one line each, with the
+/// reason), so the CLI and the GUI can show it. The list is kept in the pack's notes as well.
+pub fn fetch_report(a: &Available, allow_unverified: bool) -> Result<(store::Pack, Vec<String>)> {
     // the pack id becomes part of the staging path below; the GUI hands it over from the page
     ensure!(store::valid_id(&a.pack), "{:?} is not a valid pack id ([A-Za-z0-9._-])", a.pack);
     ensure!(!is_raw(a), "{} is a download-only input; use `kitbash nr fetch`", a.pack);
     if a.in_store {
         store::activate(&a.pack, &a.version)?;
-        return store::load(&a.pack, &a.version);
+        return Ok((store::load(&a.pack, &a.version)?, Vec::new()));
     }
     let src = sources().into_iter().find(|s| s.pack == a.pack && a.source.ends_with(s.channel.as_deref().or(s.repo.as_deref()).unwrap_or("")));
     if a.source.starts_with("GOverlay") {
         let ch = a.source.trim_start_matches("GOverlay ").to_string();
-        return optiscaler::import_goverlay(&ch);
+        return Ok((optiscaler::import_goverlay(&ch)?, Vec::new()));
     }
     let url = a.url.as_deref().context("nothing to download")?;
     ensure!(
@@ -694,6 +700,7 @@ pub fn fetch_opts(a: &Available, allow_unverified: bool) -> Result<store::Pack> 
     }
     let file = download(url, a.sha256.as_deref(), a.size)?;
     let stage = paths::data_dir().join(format!(".update-{}-{}", a.pack, std::process::id()));
+    let mut left = Vec::new();
     let r = (|| {
         let single_dll = file.to_string_lossy().to_lowercase().ends_with(".dll");
         if single_dll {
@@ -702,10 +709,12 @@ pub fn fetch_opts(a: &Available, allow_unverified: bool) -> Result<store::Pack> 
         }
         let root = if single_dll { file.clone() } else { unpack(&file, &stage)? };
         if root.is_dir() {
-            for gone in prune_download(&root, src.as_ref().is_some_and(|s| s.loader.is_some()))? {
+            left = prune_download(&root, src.as_ref().is_some_and(|s| s.loader.is_some()))?;
+            for gone in &left {
                 log::line(format!("updates: {} {}: left out {gone}", a.pack, a.version));
             }
         }
+        let notes = if left.is_empty() { format!("from {}", a.source) } else { format!("from {}; left out: {}", a.source, left.join(", ")) };
         store::import(
             &root,
             store::ImportOpts {
@@ -715,7 +724,7 @@ pub fn fetch_opts(a: &Available, allow_unverified: bool) -> Result<store::Pack> 
                 abi: store::registry()?.packs.get(&a.pack).map(|e| e.abi).unwrap_or(1),
                 dll_overrides: vec![],
                 renames: Default::default(),
-                notes: format!("from {}", a.source),
+                notes,
                 proxy: src.and_then(|s| s.loader),
             },
         )
@@ -723,7 +732,7 @@ pub fn fetch_opts(a: &Available, allow_unverified: bool) -> Result<store::Pack> 
     let _ = std::fs::remove_dir_all(&stage);
     let p = r?;
     log::line(format!("updates: {}@{} fetched from {}", p.id, p.version, a.source));
-    Ok(p)
+    Ok((p, left))
 }
 
 // ---------- per-game pins ----------

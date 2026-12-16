@@ -206,9 +206,17 @@ async fn updates_check() -> R<UpdatesView> {
     .await
 }
 
+/// What the Updates tab gets back from a download: the pack now active, and what was left out of it.
+#[derive(Serialize)]
+struct Fetched {
+    id: String,
+    version: String,
+    left_out: Vec<String>,
+}
+
 #[tauri::command]
-async fn updates_fetch(item: updates::Available) -> R<Pack> {
-    blocking(move || updates::fetch(&item)).await
+async fn updates_fetch(item: updates::Available) -> R<Fetched> {
+    blocking(move || updates::fetch_report(&item, false).map(|(p, left_out)| Fetched { id: p.id, version: p.version, left_out })).await
 }
 
 #[tauri::command]

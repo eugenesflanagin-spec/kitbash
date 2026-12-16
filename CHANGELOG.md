@@ -54,7 +54,8 @@ seen may still work; please report what doesn't as an issue on the project's Git
   OptiScaler packs that `updates --fetch` or `optiscaler import` (GOverlay's builds) imports. All three use one
   filter, at any folder depth, for NVIDIA runtimes (`nvngx*`, `sl.*`, `nvapi64.dll`) and NVIDIA downloader scripts;
   `updates --fetch` refuses a source whose download is itself an NVIDIA DLL. `nr assemble` also leaves out downloader
-  scripts that come from any other input (the RR zip, the language pack, Mochi's own folders) and names each one. It downloads NVIDIA's
+  scripts that come from any other input (the RR zip, the language pack, Mochi's own folders) and names each one.
+  `updates --fetch` prints what it left out (`left out: …`), the GUI shows it, and the pack's notes keep it. It downloads NVIDIA's
   Streamline DLLs, and kitbash never fetches NVIDIA files. A folder you import yourself with `pack import` keeps what
   you give it.
 

@@ -613,7 +613,10 @@ fn main() -> Result<()> {
                     let f = updates::fetch_raw(a)?;
                     println!("{} {} downloaded and checked: {}", a.pack, a.version, f.display());
                 } else {
-                    let p = updates::fetch_opts(a, allow_unverified)?;
+                    let (p, left) = updates::fetch_report(a, allow_unverified)?;
+                    for l in &left {
+                        println!("left out: {l}");
+                    }
                     println!("{}@{} is now active. Run 'kitbash sync' to move games to it.", p.id, p.version);
                 }
             } else {

@@ -399,7 +399,8 @@ $("#upd-list").addEventListener("click", async (ev) => {
   b.textContent = "Downloading…";
   try {
     const p = await call("updates_fetch", { item: updItems[Number(b.dataset.upd)] });
-    toast(`${p.id} ${p.version} is active. Use Sync on the Installed tab to move games to it (pinned games stay).`);
+    const left = p.left_out && p.left_out.length ? ` Left out of the pack: ${p.left_out.join(", ")}.` : "";
+    toast(`${p.id} ${p.version} is active. Use Sync on the Installed tab to move games to it (pinned games stay).${left}`);
   } finally {
     loadPacks();
     $("#upd-check").click();

@@ -917,6 +917,8 @@ This capture was taken on 2026-12-16 on a fresh setup with no packs yet.
   scripts at the top (`!! EXTRACT ALL FILES TO GAME FOLDER !!`, `setup_linux.sh`, `setup_windows.bat`), and at any
   depth every NVIDIA runtime (`nvngx*.dll`, `sl.*`, `nvapi64.dll`) and NVIDIA downloader script
   (`OptiScaler/Streamlined_fetcher_windows.bat`). GOverlay imports and `nr assemble` use the same filter.
+  `--fetch` prints one `left out: …` line per file it dropped (the GUI shows the list in its message), and keeps the
+  list in the pack's notes.
 - **Changes on disk:** `--fetch` downloads to `~/.cache/kitbash/downloads/`, then imports a new store version.
 - **Undo:** `kitbash pack activate ID OLDVERSION`, then `kitbash sync`.
 - **Errors:**
