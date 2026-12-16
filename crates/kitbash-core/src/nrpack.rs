@@ -1661,6 +1661,21 @@ mod tests {
         assert!(!d.path().join("escaped.txt").exists());
     }
 
+    /// `--dlssd` takes only a file whose version the RR plugin reads; anything else is refused before the
+    /// signature is even looked at, and nothing is left behind.
+    #[test]
+    fn assemble_dlssd_gate_refuses_an_unknown_file() {
+        let d = tempfile::tempdir().unwrap();
+        let pkg = fake_mochi_011(d.path());
+        let fake = d.path().join("nvngx_dlssd.dll");
+        std::fs::write(&fake, "not a DLL").unwrap();
+        let out = d.path().join("o");
+        let e = assemble(&Parts { mochi: pkg, dlssd: Some(fake), ..Default::default() }, &out).unwrap_err();
+        assert!(format!("{e:#}").contains("of unknown version"), "{e:#}");
+        assert!(format!("{e:#}").contains("310.9.1"), "{e:#}");
+        assert!(!out.exists());
+    }
+
     /// `--out` must name a new folder; a sibling `.<name>.unpack` folder (not kitbash's) is left alone.
     #[test]
     fn assemble_out_must_name_a_folder_and_leaves_siblings_alone() {

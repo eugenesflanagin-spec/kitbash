@@ -24,6 +24,8 @@ mod vdf;
 pub mod winereg;
 
 pub use install::{InstallMode, InstallState};
+pub use library::Game;
+pub use store::{Pack, PackFile};
 
 #[cfg(test)]
 pub(crate) mod testutil {
@@ -39,5 +41,3 @@ pub(crate) mod testutil {
         ok
     }
 }
-pub use library::Game;
-pub use store::{Pack, PackFile};
