@@ -2,7 +2,10 @@
 
 kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 
-## 0.3.0 (2026-12-16): newest NR/RR releases, OptiScaler v10
+## 0.3.0 (2026-12-16): first public release; newest NR/RR releases, OptiScaler v10
+
+0.3.0 is the first version of kitbash published anywhere. It has everything listed under 0.2.0 below (a development
+build that was never published) plus the changes in this section.
 
 Works with the upstream releases current on 2026-12-16: DLSSNR-AMD 0.1.1-alpha-hotfix, OtterRR 2.0.1 (the renamed
 OpenRR-ASI), OpenRR 0.2.0's own plugin, OptiScaler 0.9.5 and the v10 nightlies (10.0.0-pre1). Releases kitbash has not
@@ -76,7 +79,7 @@ seen may still work; please report what doesn't as an issue on the project's Git
   it left because something else wrote into it (for example `openrr-amd/` after a move to OtterRR). Before, it said
   only "updated".
 
-### Changed (check if you scripted against 0.2.0)
+### Changed since the 0.2.0 development build
 
 - The download-only source `openrr-asi-package` is now `otterrr-package`: GitHub renamed the repository to
   TheAutomatic/OtterRR, and v2.0.1's zip no longer ends in `-OptiScaler.zip`. A `sources.json` written by an
@@ -101,14 +104,15 @@ seen may still work; please report what doesn't as an issue on the project's Git
 - Tests: `cargo test` no longer starts an installed drirc Profile Manager unless `KITBASH_TEST_REAL_DRIRC_MANAGER=1`
   is set, and tests that need `bsdtar` say `skipped: bsdtar missing` instead of passing silently.
 - Version 0.3.0 everywhere: CLI `--version`, the GUI window and page title, and a test that keeps them in step.
-- Every source file carries the copyright line.
+- Every source file, the Cargo manifests, the `.gitignore` files and the SVG icon carry the copyright line (JSON files
+  cannot hold a comment).
 - Docs: README, user guide and PDF, CREDITS (OtterRR's and OpenRR's licences and notices) and this changelog.
   `docs/check-guide-commands.py` checks that every `kitbash …` line in the guide and README matches `--help`.
 
-## 0.2.0 (2026-12-03): first public release
+## 0.2.0 (2026-12-03): development build, not published
 
-kitbash started as a personal tool. This is its first public version, with a fresh history and the following
-feature set.
+kitbash started as a personal tool. 0.2.0 was the first version prepared for release, with a fresh history; it was
+never published, so its feature set reaches users with 0.3.0.
 
 ### Mod manager
 
