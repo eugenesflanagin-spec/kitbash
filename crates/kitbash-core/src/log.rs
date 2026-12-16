@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! Append-only manager log, one timestamped line per event.
 
 use std::io::Write;

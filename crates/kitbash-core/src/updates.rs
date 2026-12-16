@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! Pack updates. Each pack can have sources in `<config>/sources.json`:
 //!
 //!   goverlay  — a build GOverlay already downloaded (OptiScaler edge/stable)

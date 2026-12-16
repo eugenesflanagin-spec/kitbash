@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! Plain-English notes for OptiScaler.ini: what a section is for and, for
 //! the settings whose comments are terse or missing, what they actually do.
 //! Sources: OptiScaler.ini comments, OptiScaler's Config.h and

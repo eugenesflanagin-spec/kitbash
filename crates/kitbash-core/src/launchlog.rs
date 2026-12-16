@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! Launch log: what happened the last time Steam started a game, gathered
 //! from Steam's own logs, Proton's log (when PROTON_LOG is on) and the mod
 //! logs in the game folder, with the exit code explained in plain words.

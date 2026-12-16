@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! Mesa drirc profiles through drirc Profile Manager.
 //!
 //! kitbash never reads or writes driconf XML itself. Every call spawns

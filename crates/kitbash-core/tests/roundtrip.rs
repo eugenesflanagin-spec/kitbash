@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! Install/uninstall must leave a game dir byte-identical.
 
 use kitbash_core::{install, store, InstallMode};

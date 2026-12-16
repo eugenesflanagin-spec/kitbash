@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! Central versioned pack store. One copy of each mod version lives in
 //! `store/<id>/<version>/`; `registry.json` records the active version and its
 //! ABI, so installed games can be re-synced (or refused) when it changes.

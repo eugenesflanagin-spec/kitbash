@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! Game library scanner: Steam, Heroic (Epic/GOG/Amazon/sideload), Lutris,
 //! plus manually added games. Result is cached to `library.json`.
 

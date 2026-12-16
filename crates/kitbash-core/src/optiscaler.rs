@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! OptiScaler as a first-class pack: import a build from GOverlay's copies,
 //! edit a game's OptiScaler.ini (the file documents itself in comments, so
 //! the editor is generated from it), and read OptiScaler.log to see whether

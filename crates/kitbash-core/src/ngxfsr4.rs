@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! Front end for the separate `ngx-fsr4` tool (github.com/eugenesflanagin-spec/ngx-fsr4):
 //! a stand-in for NVIDIA's NGX runtime that answers DLSS Super Resolution
 //! with FSR 4. kitbash drives the tool's CLI (it owns the per-game backups)

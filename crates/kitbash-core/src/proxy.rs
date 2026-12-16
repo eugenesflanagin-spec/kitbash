@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! Loader-style mods (OptiScaler and friends) are installed under one of the
 //! DLL names the game loads at start-up. kitbash installs the pack's loader
 //! file under the name you choose (OptiScaler's default, `dxgi.dll`, when you

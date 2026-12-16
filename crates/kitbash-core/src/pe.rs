@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! Just enough PE reading for the proxy picker: which DLLs an exe imports
 //! (normal and delay-loaded), and a DLL's version-resource strings.
 
@@ -189,7 +190,7 @@ pub(crate) mod tests {
         let mut d = vec![0u8; 8];
         let key: Vec<u8> = "OriginalFilename\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
         d.extend(&key);
-        while d.len() % 4 != 0 {
+        while !d.len().is_multiple_of(4) {
             d.push(0);
         }
         d.extend("OptiScaler.dll\0".encode_utf16().flat_map(u16::to_le_bytes));

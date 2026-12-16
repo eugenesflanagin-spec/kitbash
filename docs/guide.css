@@ -1,3 +1,4 @@
+/* kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License. */
 /* kitbash user guide: print layout for WeasyPrint (A4, body 10 pt, headings 12-24 pt) */
 @page {
   font-family: "DejaVu Sans", sans-serif;

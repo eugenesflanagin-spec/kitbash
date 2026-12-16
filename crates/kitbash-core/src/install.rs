@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! Per-game install. Places a pack's files beside the game exe (symlink to the
 //! store by default, or copy), backs up anything it replaces, and records a
 //! state file in `<target>/.kitbash/state.json`. Uninstall restores exactly.

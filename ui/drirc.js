@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 // Driver Profiles tab: Mesa drirc profiles through drirc Profile Manager.
 // Uses app.js/tabs.js helpers: $, esc, call, invoke, games, toast, onTab.
 // Every read and write goes through the Tauri drirc_* commands, which run the

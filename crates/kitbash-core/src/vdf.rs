@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! Minimal parser for Valve's text KeyValues format (libraryfolders.vdf, *.acf).
 
 use std::collections::BTreeMap;

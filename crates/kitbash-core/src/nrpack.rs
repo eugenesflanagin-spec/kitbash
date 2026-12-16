@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! "OptiScaler + NR/RR" pack.
 //!
 //! The official OptiScaler (v10 line) loads `.asi` plugins from `OptiScaler/plugins/` when

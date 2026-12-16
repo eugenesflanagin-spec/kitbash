@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! A DLSS swap must never touch kitbash's own backups: a pack replaces the
 //! game's nvngx_dlssd.dll (the original goes to .kitbash/backup), then a DLSS
 //! swap runs, then uninstall must still give back the original bytes.

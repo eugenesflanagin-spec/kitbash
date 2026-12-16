@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! XDG locations. `KITBASH_HOME` overrides everything (used by tests).
 
 use std::path::PathBuf;

@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
 use kitbash_core::{requirements, authenticode, dlssver, goverlay, launchlog, drirc, install, nrpack, library, log, optiscaler, proxy, store, updates, InstallMode};

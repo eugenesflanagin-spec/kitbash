@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! GOverlay integration (optional). When GOverlay is installed, kitbash reads
 //! and edits its global launch config (`bgmod.conf`), its MangoHud.conf and
 //! the global OptiScaler.ini it copies into games. Nothing in kitbash needs

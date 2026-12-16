@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! kitbash core: game library scanner, central versioned pack store, and
 //! per-game installer with backup/restore. Shared by the CLI and the GUI.
 

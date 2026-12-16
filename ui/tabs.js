@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 // GOverlay, Launch log, DLSS versions, Setup and DLSS → FSR 4 tabs.
 // Uses app.js helpers: $, esc, call, invoke, dialog, games, toast.
 

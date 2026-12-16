@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! Authenticode integrity check for Windows PE files (DLL/EXE).
 //!
 //! Recomputes the image hash the signer covered (the whole file minus the

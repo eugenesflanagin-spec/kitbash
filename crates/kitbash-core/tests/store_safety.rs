@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! Store safety: a failed import leaves no staging folder behind, a mod's own
 //! top-level pack.json is refused instead of overwritten, and a damaged
 //! registry.json is an error rather than an empty store.

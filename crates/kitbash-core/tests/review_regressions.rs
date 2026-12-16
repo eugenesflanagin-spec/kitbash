@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! One test per data-safety bug found in the 2026-10-21 review.
 
 use kitbash_core::{install, store, InstallMode};

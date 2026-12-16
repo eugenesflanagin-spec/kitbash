@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! Proxy names end to end: install under the default name with a prefix
 //! override, reinstall under a chosen name, sync, uninstall, and get the
 //! prefix back.

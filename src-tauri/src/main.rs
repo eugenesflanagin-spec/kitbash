@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! kitbash GUI: thin Tauri command layer over kitbash-core.
 
 use kitbash_core::{requirements, dlssver, drirc, goverlay, install, launchlog, library, log, ngxfsr4, optiscaler, proxy, store, updates, Game, InstallMode, Pack};

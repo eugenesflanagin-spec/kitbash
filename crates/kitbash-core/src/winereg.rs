@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! Minimal editor for Wine's text registry files (`user.reg`). Edits keys
 //! in place and leaves every other line untouched, so a Proton prefix never
 //! has to be opened with a different Wine version (which would "update" it).

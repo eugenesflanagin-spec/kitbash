@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! DLSS versions per game: see which nvngx_dlss / dlssd / dlssg files a game
 //! has, keep a one-time "Baseline" snapshot of them, and swap in any version
 //! from the store (or back to Baseline) for A/B runs. Profiles name a set of

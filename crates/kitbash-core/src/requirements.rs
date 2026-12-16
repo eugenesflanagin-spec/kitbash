@@ -1,3 +1,4 @@
+// kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License.
 //! Setup checklist: every outside piece kitbash can use, whether it's there,
 //! and what to do when it isn't. Downloads happen only when the user asks
 //! (`fetch`), from official sources, with size/hash checks.
