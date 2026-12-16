@@ -178,18 +178,6 @@ impl RrKind {
 pub const OTTERRR_ASI: &str = "OtterRR.asi";
 pub const OPENRR_ASI: &str = "openrr-amd.asi";
 
-/// An `openrr-amd.asi` is upstream OpenRR's own plugin when its ProductName says "OpenRR" and its version is a plain
-/// 0.1.8 or newer (OpenRR-ASI's builds carried "plus" versions from 0.1.7plus on); otherwise OpenRR-ASI.
-fn openrr_amd_kind(version: Option<&str>, product: Option<&str>) -> RrKind {
-    let plain_new = version.and_then(openrr_version).is_some_and(|(v, plus)| plus == 0 && v.as_slice() >= &[0, 1, 8][..]);
-    let upstream_name = product.is_some_and(|p| p.trim().eq_ignore_ascii_case("OpenRR"));
-    if plain_new && (upstream_name || product.is_none()) {
-        RrKind::Openrr
-    } else {
-        RrKind::OpenrrAsi
-    }
-}
-
 /// The `nvngx_dlssd.dll` versions (first three parts) an RR plugin of this kind and version reads its weights from:
 ///
 /// * OtterRR: 310.9.1 and 310.9.16 (its README, v2.0.1).
@@ -577,13 +565,13 @@ fn add_rr_plugin(zip: &Path, tmp: &Path, out: &Path, notes: &mut Vec<String>) ->
             if p > 0 { format!("{base}plus{p}") } else { base }
         }))
     });
-    let product = pe::version_string(&data, "ProductName");
+    // the zip's layout says whose it is: OptiScaler/plugins/ = TheAutomatic's, plugins/ at the top = upstream OpenRR's
     let kind = if otter {
         RrKind::Otterrr
     } else if asi_top {
         RrKind::Openrr
     } else {
-        openrr_amd_kind(version.as_deref(), product.as_deref())
+        RrKind::OpenrrAsi
     };
     let checked = verify_sums(tmp)?;
     let (data_dir, ini) = kind.data();
@@ -633,11 +621,21 @@ fn add_rr_plugin(zip: &Path, tmp: &Path, out: &Path, notes: &mut Vec<String>) ->
         notes.push(format!("other files at the top of the RR zip, copied beside OptiScaler.dll: {}", other.join(", ")));
     }
     match kind {
-        RrKind::Otterrr | RrKind::OpenrrAsi => notes.push(format!(
-            "{} is PolyForm Noncommercial 1.0.0: personal, noncommercial use only; its notices are in {}",
-            kind.label(),
-            if kind == RrKind::Otterrr { "OtterRR/OtterRR_NOTICE.txt" } else { "the zip" }
-        )),
+        RrKind::Otterrr | RrKind::OpenrrAsi => {
+            // OtterRR/OtterRR_NOTICE.txt, openrr-amd/OpenRR_NOTICE.txt (0.1.8 builds)
+            let notice = std::fs::read_dir(out.join(data_dir))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .find(|n| n.to_ascii_lowercase().ends_with("_notice.txt"))
+                .map(|n| format!("{data_dir}/{n}"));
+            notes.push(format!(
+                "{} is PolyForm Noncommercial 1.0.0: personal, noncommercial use only; its required notices are in {}",
+                kind.label(),
+                notice.as_deref().unwrap_or("its release zip")
+            ))
+        }
         RrKind::Openrr => notes.push("OpenRR is GPL-3.0-or-later (0.1.8 and newer): its LICENSE is in OptiScaler/Licenses/".into()),
     }
     Ok((kind, version))
@@ -775,15 +773,10 @@ pub fn pack_info(dir: &Path) -> Result<PackInfo> {
     let (rr, openrr) = if otter.is_file() {
         (Some(RrKind::Otterrr), Some(ver(&otter).unwrap_or_else(|| "unknown".into())))
     } else if openrr_amd.is_file() {
-        let data = std::fs::read(&openrr_amd).unwrap_or_default();
-        let v = file_version(&data);
-        // `nr assemble` files upstream OpenRR's LICENSE as OpenRR_LICENSE: a hint when the plugin has no version
-        let kind = if v.is_none() && dir.join("OptiScaler/Licenses/OpenRR_LICENSE").is_file() {
-            RrKind::Openrr
-        } else {
-            openrr_amd_kind(v.as_deref(), pe::version_string(&data, "ProductName").as_deref())
-        };
-        (Some(kind), Some(v.unwrap_or_else(|| "unknown".into())))
+        // both projects call the plugin openrr-amd.asi; `nr assemble` files upstream OpenRR's LICENSE as
+        // OptiScaler/Licenses/OpenRR_LICENSE, and TheAutomatic's zips never had one there
+        let kind = if dir.join("OptiScaler/Licenses/OpenRR_LICENSE").is_file() { RrKind::Openrr } else { RrKind::OpenrrAsi };
+        (Some(kind), Some(ver(&openrr_amd).unwrap_or_else(|| "unknown".into())))
     } else {
         (None, None)
     };
@@ -1073,7 +1066,11 @@ pub fn system_checks() -> Vec<Check> {
     let radv = vi.lines().any(|l| l.contains("driverName") && l.contains("radv"));
     out.push(Check { ok: radv, what: "RADV (Mesa's AMD Vulkan driver)".into(), detail: if radv { "in use".into() } else { "not found: the Vulkan NR runs on RADV only".into() } });
     let mv3 = mesa_version3(&info);
-    for (need, label) in [((26, 2, 0), "Mesa >= 26.2 (Vulkan NR)"), ((26, 2, 8), "Mesa >= 26.2.8 (OtterRR under Proton, per its README)")] {
+    for (need, label) in [
+        ((26, 2, 0), "Mesa >= 26.2 (Vulkan NR)"),
+        ((26, 2, 8), "Mesa >= 26.2.8 (OtterRR under Proton, per its README)"),
+        ((26, 3, 0), "Mesa >= 26.3 (OpenRR-ASI 0.1.x and upstream OpenRR under Proton)"),
+    ] {
         out.push(Check { ok: mv3.is_some_and(|v| v >= need), what: label.into(), detail: if info.is_empty() { "unknown".into() } else { info.clone() } });
     }
     for e in NEEDED_VK {
@@ -1345,13 +1342,6 @@ mod tests {
         assert!(!dlssd_version_ok("310.8.0.0", &["310.9.1", "310.9.16"]));
         assert!(!dlssd_version_ok("", &["310.9.1"]));
         assert!(!dlssd_version_ok("310.9", &["310.9.1"]));
-        // which openrr-amd.asi is which
-        assert_eq!(openrr_amd_kind(Some("0.2.0"), Some("OpenRR")), RrKind::Openrr);
-        assert_eq!(openrr_amd_kind(Some("0.1.8"), None), RrKind::Openrr);
-        assert_eq!(openrr_amd_kind(Some("0.1.8plus2"), Some("OpenRR")), RrKind::OpenrrAsi);
-        assert_eq!(openrr_amd_kind(Some("0.1.7.1plus6"), None), RrKind::OpenrrAsi);
-        assert_eq!(openrr_amd_kind(Some("0.1.7"), Some("OpenRR")), RrKind::OpenrrAsi);
-        assert_eq!(openrr_amd_kind(None, None), RrKind::OpenrrAsi);
         assert_eq!(mesa_version3("Mesa 26.2.8"), Some((26, 2, 8)));
         assert_eq!(mesa_version3("Mesa 27.0.0-devel (git-22c08cc53b)"), Some((27, 0, 0)));
         assert_eq!(mesa_version3("Mesa 26.3"), Some((26, 3, 0)));
