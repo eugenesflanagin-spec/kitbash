@@ -75,7 +75,8 @@ cargo test --workspace
 ```
 
 Needs Rust 1.90 or newer and, for the GUI, `webkit2gtk-4.1`. `nr assemble` uses `bsdtar` (libarchive) to unpack
-archives.
+archives. Tests that need `bsdtar` print `skipped: bsdtar missing (…)` when it is not installed. The tests that drive
+an installed drirc Profile Manager run only with `KITBASH_TEST_REAL_DRIRC_MANAGER=1`.
 
 ## CLI
 

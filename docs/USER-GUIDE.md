@@ -129,6 +129,8 @@ install -Dm755 target/release/kitbash-gui ~/.local/bin/kitbash-gui
 ```
 
 - `~/.local/bin` must be on your `PATH`; most desktops add it automatically.
+- The tests need `bsdtar` (libarchive) for the archive cases; without it they print `skipped: bsdtar missing (…)`.
+  Tests that start an installed drirc Profile Manager run only with `KITBASH_TEST_REAL_DRIRC_MANAGER=1`.
 - On a busy or overclocked PC, build gently: `nice -n 19 cargo build --release -j2`.
 - No packages for Arch (PKGBUILD), Debian or Fedora are published yet. On every distribution, build from source as
   shown above.

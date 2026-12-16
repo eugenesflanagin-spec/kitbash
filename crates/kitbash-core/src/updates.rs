@@ -277,6 +277,13 @@ fn check_gitlab(project: &str, want: &str) -> Result<Option<GitlabAsset>> {
     hits.sort_by_key(|l| !l["name"].as_str().unwrap_or("").contains("x86_64"));
     let link = hits.first().with_context(|| format!("{project} {}: no asset matching '{want}'", rel["tag_name"]))?;
     let url = link["url"].as_str().context("asset without url")?.to_string();
+    // a release link may point anywhere; take only files in this project's own package registry
+    let pid = get_json(&format!("https://gitlab.com/api/v4/projects/{enc}"))?["id"].as_u64().with_context(|| format!("{project}: no project id"))?;
+    ensure!(
+        gitlab_link_in_project(&url, pid, project),
+        "{project} {}: the asset {url} is not in the project's own package registry (https://gitlab.com/api/v4/projects/{pid}/…); refusing",
+        rel["tag_name"]
+    );
     let (sha, size) = gitlab_package_digest(&url).unwrap_or((None, None));
     Ok(Some((
         store_version(rel["tag_name"].as_str().unwrap_or("unknown")),
@@ -297,6 +304,15 @@ fn gitlab_package_digest(url: &str) -> Result<(Option<String>, Option<u64>)> {
     let files = get_json(&format!("https://gitlab.com/api/v4/projects/{pid}/packages/{id}/package_files?per_page=100"))?;
     let f = files.as_array().and_then(|a| a.iter().find(|f| f["file_name"].as_str() == Some(file.as_str()))).context("file not in package")?;
     Ok((f["file_sha256"].as_str().map(String::from), f["size"].as_u64()))
+}
+
+/// Is `url` a file of GitLab project `pid` (`group/project`) on gitlab.com: under
+/// `https://gitlab.com/api/v4/projects/<pid or group%2Fproject>/`, with no `..` in it?
+fn gitlab_link_in_project(url: &str, pid: u64, project: &str) -> bool {
+    let enc = project.replace('/', "%2F");
+    let Some(rest) = url.strip_prefix("https://gitlab.com/api/v4/projects/") else { return false };
+    let Some((head, _)) = rest.split_once('/') else { return false };
+    (head == pid.to_string() || head.eq_ignore_ascii_case(&enc)) && !url.split('/').any(|c| c == ".." || c.eq_ignore_ascii_case("%2e%2e"))
 }
 
 fn parse_generic_url(url: &str) -> Option<(String, String, String, String)> {
@@ -843,6 +859,25 @@ mod tests {
         );
         assert_eq!(parse_generic_url("https://gitlab.com/x/-/archive/v1/a.tar.gz"), None);
         assert_eq!(parse_generic_url("https://gitlab.com/api/v4/projects/1/packages/generic/a/b/c/d"), None);
+    }
+
+    /// Only files in the source's own project registry on gitlab.com are taken.
+    #[test]
+    fn gitlab_links_must_be_the_projects_own() {
+        let p = "mochizuki0323/DLSSNR-AMD";
+        let ok = "https://gitlab.com/api/v4/projects/88319462/packages/generic/dlssnr-amd/0.1.1/x.tar.gz";
+        assert!(gitlab_link_in_project(ok, 88319462, p));
+        assert!(gitlab_link_in_project("https://gitlab.com/api/v4/projects/mochizuki0323%2FDLSSNR-AMD/packages/generic/a/1/x", 1, p));
+        for bad in [
+            "https://gitlab.com/api/v4/projects/1/packages/generic/dlssnr-amd/0.1.1/x.tar.gz",
+            "https://example.com/api/v4/projects/88319462/packages/generic/a/1/x",
+            "http://gitlab.com/api/v4/projects/88319462/packages/generic/a/1/x",
+            "https://gitlab.com.evil.example/api/v4/projects/88319462/x",
+            "https://gitlab.com/api/v4/projects/88319462/../1/packages/generic/a/1/x",
+            "https://gitlab.com/someone/else/-/uploads/abc/x.tar.gz",
+        ] {
+            assert!(!gitlab_link_in_project(bad, 88319462, p), "{bad}");
+        }
     }
 
     #[test]

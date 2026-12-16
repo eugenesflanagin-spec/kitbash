@@ -96,6 +96,10 @@ seen may still work; please report what doesn't as an issue on the project's Git
 
 ### Other
 
+- GitLab release files are taken only from the source project's own package registry on gitlab.com
+  (`https://gitlab.com/api/v4/projects/<project>/…`); a release link to anywhere else is refused.
+- Tests: `cargo test` no longer starts an installed drirc Profile Manager unless `KITBASH_TEST_REAL_DRIRC_MANAGER=1`
+  is set, and tests that need `bsdtar` say `skipped: bsdtar missing` instead of passing silently.
 - Version 0.3.0 everywhere: CLI `--version`, the GUI window and page title, and a test that keeps them in step.
 - Every source file carries the copyright line.
 - Docs: README, user guide and PDF, CREDITS (OtterRR's and OpenRR's licences and notices) and this changelog.

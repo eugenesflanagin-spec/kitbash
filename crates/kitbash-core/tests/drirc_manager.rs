@@ -3,7 +3,9 @@
 //!
 //! Every test uses a temp drirc file (`--drirc`) and a temp HOME/cache for the
 //! manager process. The real ~/.drirc is hashed before and after and must not
-//! change. Tests that need the real manager skip when it is not installed.
+//! change. Tests that need the real manager run only when you ask for them with
+//! `KITBASH_TEST_REAL_DRIRC_MANAGER=1` (and it is installed): `cargo test` never starts an outside program on
+//! its own.
 
 use kitbash_core::drirc::{self, Manager};
 use kitbash_core::library::Launch;
@@ -24,8 +26,16 @@ fn real_drirc_hash() -> Option<String> {
     std::fs::read(p).ok().map(|b| hex::encode(Sha256::digest(b)))
 }
 
-/// The installed launcher, or None (test skipped).
+fn skipped() {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "skipped: real drirc-profile-manager (set KITBASH_TEST_REAL_DRIRC_MANAGER=1 to run it)");
+}
+
+/// The installed launcher, or None (test skipped): only with KITBASH_TEST_REAL_DRIRC_MANAGER=1.
 fn real_bin() -> Option<PathBuf> {
+    if std::env::var_os("KITBASH_TEST_REAL_DRIRC_MANAGER").is_none_or(|v| v != "1") {
+        return None;
+    }
     let p = dirs::home_dir()?.join(".local/bin/drirc-profile-manager");
     p.is_file().then_some(p)
 }
@@ -76,7 +86,7 @@ fn write_shim(dir: &Path, body: &str) -> PathBuf {
 #[test]
 fn recipe_dry_run_then_apply_with_expected_hash() {
     sandbox_kitbash_home();
-    let Some(bin) = real_bin() else { return eprintln!("skipped: drirc-profile-manager not installed") };
+    let Some(bin) = real_bin() else { return skipped() };
     let before = real_drirc_hash();
     let tmp = tempfile::tempdir().unwrap();
     let m = manager(bin, tmp.path());
@@ -149,7 +159,7 @@ fn recipe_dry_run_then_apply_with_expected_hash() {
 #[test]
 fn recipe_with_unknown_option_is_refused() {
     sandbox_kitbash_home();
-    let Some(bin) = real_bin() else { return eprintln!("skipped: drirc-profile-manager not installed") };
+    let Some(bin) = real_bin() else { return skipped() };
     let tmp = tempfile::tempdir().unwrap();
     let m = manager(bin, tmp.path());
     let r = drirc::Recipe {
