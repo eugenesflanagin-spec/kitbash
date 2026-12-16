@@ -1302,8 +1302,11 @@ It is now the active version. Install with: kitbash install GAME optiscaler-nr
   licence, project page, source zip and its SHA-256). `nr pack-info` reads it, so it always agrees with `nr assemble`.
 - **Safety:**
   - It refuses NVIDIA runtime files inside downloaded archives, and a zip with two RR plugins.
-  - It leaves out OptiScaler's `Streamlined_fetcher_windows.bat` (it downloads NVIDIA files).
+  - It leaves out every NVIDIA downloader script (such as OptiScaler's `Streamlined_fetcher_windows.bat`) from any input, at any depth, and names each one it left out.
   - It names unknown folders in the package, and never runs anything from the archives.
+  - It unpacks the archives into its own staging folder first, then checks them: one with a symlink or a `..` name
+    is refused and the staging folder deleted. An absolute name in a tar is unpacked inside the staging folder
+    (bsdtar strips the leading `/`). Nothing is written outside it.
 - **Changes on disk:** DIR, and with `--import-as`, the store. While it works it unpacks into its own
   `.DIR.kitbash-unpack-<number>` folder beside DIR and deletes it at the end. `--import-as` without `--activate`
   leaves the active version as it was throughout.

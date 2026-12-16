@@ -371,13 +371,18 @@ pub fn is_nvidia_file(name: &str) -> bool {
 
 /// Delete every [`is_nvidia_file`] under `dir`, at any depth; returns their paths relative to `dir`, sorted.
 pub fn drop_nvidia_files(dir: &Path) -> Result<Vec<String>> {
+    drop_files_where(dir, is_nvidia_file)
+}
+
+/// Delete every file under `dir` whose name `pred` matches, at any depth; returns their relative paths, sorted.
+fn drop_files_where(dir: &Path, pred: fn(&str) -> bool) -> Result<Vec<String>> {
     let mut gone = Vec::new();
     if !dir.is_dir() {
         return Ok(gone);
     }
     for e in walkdir::WalkDir::new(dir).min_depth(1) {
         let e = e?;
-        if e.file_type().is_file() && is_nvidia_file(&e.file_name().to_string_lossy()) {
+        if e.file_type().is_file() && pred(&e.file_name().to_string_lossy()) {
             std::fs::remove_file(e.path())?;
             gone.push(e.path().strip_prefix(dir)?.to_string_lossy().to_string());
         }
@@ -546,6 +551,12 @@ pub fn assemble(parts: &Parts, out: &Path) -> Result<Vec<String>> {
             }
             std::fs::write(out.join("nvngx_dlssd.dll"), data)?;
             notes.push(format!("nvngx_dlssd.dll {got} (NVIDIA public SDK) is in the pack: it replaces the game's own copy, which kitbash backs up"));
+        }
+        // NVIDIA downloader scripts from any input (the RR zip, the language pack, Mochi's own folders), at any
+        // depth: left out. NVIDIA runtimes are refused below instead (the user's --dlssd is the one allowed).
+        let late = drop_files_where(out, is_nvidia_fetcher)?;
+        if !late.is_empty() {
+            notes.push(format!("left out of the pack: {} (scripts that download NVIDIA's Streamline DLLs; kitbash never fetches NVIDIA files)", late.join(", ")));
         }
         // nothing else from NVIDIA may ride along
         for e in walkdir::WalkDir::new(out).min_depth(1).into_iter().flatten() {
@@ -1531,6 +1542,34 @@ mod tests {
         ("OtterRR/OtterRR_LICENSE.txt", "PolyForm Noncommercial License 1.0.0"),
         ("OtterRR/OtterRR_NOTICE.txt", "Required Notice: Copyright TheAutomatic"),
     ];
+
+    /// Downloader scripts outside OptiScaler's own tree (in the RR zip, at its top, in Mochi's data folder) are left
+    /// out of the pack too.
+    #[test]
+    fn assemble_drops_nvidia_downloaders_from_every_input() {
+        let d = tempfile::tempdir().unwrap();
+        let pkg = fake_mochi_011(d.path());
+        std::fs::create_dir_all(pkg.join("dlssnr-amd/tools")).unwrap();
+        std::fs::write(pkg.join("dlssnr-amd/tools/Streamlined_fetcher_linux.sh"), "#!/bin/sh").unwrap();
+        let mut files = OTTERRR_ZIP.to_vec();
+        files.push(("OptiScaler/Streamlined_fetcher_windows.bat", "@echo off"));
+        files.push(("Streamlined_fetcher_top.bat", "@echo off"));
+        let Some(zip) = zip_of(d.path(), "OtterRR-v2.0.1.zip", &files) else { return };
+        let out = d.path().join("out");
+        let notes = assemble(&Parts { mochi: pkg, openrr: Some(zip), ..Default::default() }, &out).unwrap();
+        let left: Vec<String> = walkdir::WalkDir::new(&out)
+            .into_iter()
+            .flatten()
+            .filter(|e| is_nvidia_fetcher(&e.file_name().to_string_lossy()))
+            .map(|e| e.path().display().to_string())
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+        let n = notes.iter().filter(|n| n.starts_with("left out of the pack")).cloned().collect::<Vec<_>>().join(" | ");
+        for f in ["dlssnr-amd/tools/Streamlined_fetcher_linux.sh", "OptiScaler/Streamlined_fetcher_windows.bat", "Streamlined_fetcher_top.bat"] {
+            assert!(n.contains(f), "{f} not reported: {n}");
+        }
+        assert!(out.join("OptiScaler/plugins/OtterRR.asi").is_file());
+    }
 
     #[test]
     fn assemble_takes_the_011_package_and_otterrr() {

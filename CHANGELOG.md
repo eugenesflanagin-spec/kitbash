@@ -53,7 +53,8 @@ seen may still work; please report what doesn't as an issue on the project's Git
 - `OptiScaler/Streamlined_fetcher_windows.bat`, which v10 nightlies ship, is left out of assembled packs and of
   OptiScaler packs that `updates --fetch` or `optiscaler import` (GOverlay's builds) imports. All three use one
   filter, at any folder depth, for NVIDIA runtimes (`nvngx*`, `sl.*`, `nvapi64.dll`) and NVIDIA downloader scripts;
-  `updates --fetch` refuses a source whose download is itself an NVIDIA DLL. It downloads NVIDIA's
+  `updates --fetch` refuses a source whose download is itself an NVIDIA DLL. `nr assemble` also leaves out downloader
+  scripts that come from any other input (the RR zip, the language pack, Mochi's own folders) and names each one. It downloads NVIDIA's
   Streamline DLLs, and kitbash never fetches NVIDIA files. A folder you import yourself with `pack import` keeps what
   you give it.
 
@@ -68,9 +69,11 @@ seen may still work; please report what doesn't as an issue on the project's Git
   placed beside it; a pack's `plugins/` goes into the game's `Plugins/`. Uninstall restores the original names.
 - `verify-sig`, `dlss show`, the DLSS tab and `nr assemble --dlssd` no longer crash on a crafted DLL whose
   certificate table points into its headers; it is reported as malformed.
-- `pack import` refuses a zip with a symlink, a `../` name or an absolute name before anything is written (as
-  `updates --fetch` and `nr assemble` already did), and a refused import leaves no empty `store/<id>/` folder.
-  `updates --fetch` removes what it had unpacked when it refuses an archive.
+- `pack import` and `updates --fetch` refuse a zip with a symlink, a `../` name or an absolute name before anything
+  is written, and a refused import leaves no empty `store/<id>/` folder. Tar and 7z archives (`updates --fetch`,
+  `nr assemble`) are unpacked into kitbash's own staging folder first and checked afterwards: one with a symlink or
+  a `..` name is refused and whatever was unpacked is deleted; an absolute name in a tar is unpacked inside the
+  folder (bsdtar strips the leading `/`). Nothing is written outside the staging folder.
 - `nr assemble --out` with no folder name (`--out somewhere/..`) is an error instead of a crash, and assemble no
   longer deletes a sibling folder named `.<out>.unpack`; it uses its own `.<out>.kitbash-unpack-<pid>` folder.
 - `nr assemble --import-as` without `--activate` no longer makes the new version active for a moment: the import and
