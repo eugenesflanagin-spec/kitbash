@@ -88,20 +88,31 @@ fn stage_build(src: &Path, stage: &Path) -> Result<Vec<String>> {
 }
 
 pub fn import_goverlay(channel: &str) -> Result<Pack> {
+    import_goverlay_report(channel).map(|(p, _)| p)
+}
+
+/// [`import_goverlay`], also returning what was left out of GOverlay's build (NVIDIA files and downloaders, one
+/// line each with the reason). Empty when the build was already in the store.
+pub fn import_goverlay_report(channel: &str) -> Result<(Pack, Vec<String>)> {
     let b = goverlay_builds().into_iter().find(|b| b.channel == channel).with_context(|| format!("GOverlay has no OptiScaler {channel} build"))?;
     if b.imported {
         store::activate(PACK_ID, &b.version)?;
-        return store::load(PACK_ID, &b.version);
+        return Ok((store::load(PACK_ID, &b.version)?, Vec::new()));
     }
     // stage a filtered tree; hard links where possible, so nothing big is copied twice
     let stage = paths::data_dir().join(format!(".optiscaler-stage-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&stage);
-    let r = (|| -> Result<Pack> {
-        let skipped = stage_build(&b.dir, &stage)?;
+    let r = (|| -> Result<(Pack, Vec<String>)> {
+        let skipped: Vec<String> = stage_build(&b.dir, &stage)?.into_iter().map(|f| format!("{f} (an NVIDIA file or downloader)")).collect();
         if !skipped.is_empty() {
-            log::line(format!("optiscaler: GOverlay {channel} build: left out NVIDIA files and downloaders {}", skipped.join(", ")));
+            log::line(format!("optiscaler: GOverlay {channel} build: left out {}", skipped.join(", ")));
         }
-        store::import(
+        let notes = if skipped.is_empty() {
+            format!("from GOverlay's {channel} build")
+        } else {
+            format!("from GOverlay's {channel} build; left out: {}", skipped.join(", "))
+        };
+        let p = store::import(
             &stage,
             store::ImportOpts {
                 id: PACK_ID.into(),
@@ -110,10 +121,11 @@ pub fn import_goverlay(channel: &str) -> Result<Pack> {
                 abi: 1,
                 dll_overrides: vec![],
                 renames: Default::default(),
-                notes: format!("from GOverlay's {channel} build"),
+                notes,
                 proxy: Some(LOADER.into()),
             },
-        )
+        )?;
+        Ok((p, skipped))
     })();
     let _ = std::fs::remove_dir_all(&stage);
     r

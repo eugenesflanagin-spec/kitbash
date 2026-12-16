@@ -687,7 +687,7 @@ pub fn fetch_report(a: &Available, allow_unverified: bool) -> Result<(store::Pac
     let src = sources().into_iter().find(|s| s.pack == a.pack && a.source.ends_with(s.channel.as_deref().or(s.repo.as_deref()).unwrap_or("")));
     if a.source.starts_with("GOverlay") {
         let ch = a.source.trim_start_matches("GOverlay ").to_string();
-        return Ok((optiscaler::import_goverlay(&ch)?, Vec::new()));
+        return optiscaler::import_goverlay_report(&ch);
     }
     let url = a.url.as_deref().context("nothing to download")?;
     ensure!(

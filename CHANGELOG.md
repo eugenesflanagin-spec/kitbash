@@ -55,7 +55,8 @@ seen may still work; please report what doesn't as an issue on the project's Git
   filter, at any folder depth, for NVIDIA runtimes (`nvngx*`, `sl.*`, `nvapi64.dll`) and NVIDIA downloader scripts;
   `updates --fetch` refuses a source whose download is itself an NVIDIA DLL. `nr assemble` also leaves out downloader
   scripts that come from any other input (the RR zip, the language pack, Mochi's own folders) and names each one.
-  `updates --fetch` prints what it left out (`left out: …`), the GUI shows it, and the pack's notes keep it. It downloads NVIDIA's
+  `updates --fetch` and `optiscaler import` print what they left out (`left out: …`), the GUI shows it, and
+  the `notes` field of the version's `pack.json` keeps it. It downloads NVIDIA's
   Streamline DLLs, and kitbash never fetches NVIDIA files. A folder you import yourself with `pack import` keeps what
   you give it.
 
@@ -72,17 +73,19 @@ seen may still work; please report what doesn't as an issue on the project's Git
   certificate table points into its headers; it is reported as malformed.
 - `pack import` refuses a folder that contains a symbolic link (it used to import it without the link, silently),
   and a file name with a backslash (zip or folder), which would have been recorded as a folder separator.
-- Installs and syncs refuse a pack file that would take the place of a game folder, and a game folder that has the
-  same file name in two cases (Wine would see only one). A folder kitbash created that something else wrote into is
+- A pack file never takes the place of a game folder (refused by install, sync, and the placing step itself, so
+  `--force` doesn't override it). Install (unless `--force`) and sync also refuse a game folder that has the same
+  file name in two cases (Wine would see only one). A folder kitbash created that something else wrote into is
   named once by `sync` and still removed by a later uninstall once it is empty.
 - `nr assemble` refuses an RR zip whose `SHA256SUMS.txt` is not text, and a `compat.json` whose `layoutSchema` is
   not a whole number, instead of treating either as absent. GitLab links are checked for `..` also when it is
   written with percent escapes (`.%2e`, `%2E%2E`).
 - `pack import` and `updates --fetch` refuse a zip with a symlink, a `../` name or an absolute name before anything
-  is written, and a refused import leaves no empty `store/<id>/` folder. Tar and 7z archives (`updates --fetch`,
-  `nr assemble`) are unpacked into kitbash's own staging folder first and checked afterwards: one with a symlink or
-  a `..` name is refused and whatever was unpacked is deleted; an absolute name in a tar is unpacked inside the
-  folder (bsdtar strips the leading `/`). Nothing is written outside the staging folder.
+  is written, and a refused import leaves no empty `store/<id>/` folder. Tar and 7z downloads (`updates --fetch`)
+  and every archive `nr assemble` reads, zips included, are unpacked into kitbash's own staging folder first and
+  checked afterwards: one with a symlink or a `..` name is refused and whatever was unpacked is deleted; an absolute
+  name in a tar is unpacked inside the folder (bsdtar strips the leading `/`). Nothing is written outside the
+  staging folder.
 - `nr assemble --out` with no folder name (`--out somewhere/..`) is an error instead of a crash, and assemble no
   longer deletes a sibling folder named `.<out>.unpack`; it uses its own `.<out>.kitbash-unpack-<pid>` folder.
 - `nr assemble --import-as` without `--activate` no longer makes the new version active for a moment: the import and

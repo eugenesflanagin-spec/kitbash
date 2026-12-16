@@ -321,6 +321,8 @@ fn install_inner(target: &Path, game_key: &str, pack: &Pack, mode: InstallMode) 
             let dest = rel.to_string_lossy().to_string();
             no_symlinked_parents(target, &rel)?;
             let to = target.join(&rel);
+            // never, not even with --force: a pack file does not take the place of a whole game folder
+            ensure!(!to.symlink_metadata().is_ok_and(|m| m.is_dir()), "{dest} can't be placed: the game has a folder with that name");
             let mut new_dirs = Vec::new();
             let mut d = rel.parent();
             while let Some(p) = d.filter(|p| !p.as_os_str().is_empty()) {

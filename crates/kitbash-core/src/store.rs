@@ -114,10 +114,11 @@ pub struct ImportOpts {
 }
 
 /// Unpack a zip into `into`, refusing first (before anything is written) an entry that is a symlink or whose name
-/// leaves the folder (absolute, `..`). `pack import` and `updates --fetch` go through this. Tar and 7z archives are
-/// handled differently: they are unpacked into kitbash's own staging folder first (bsdtar itself refuses `..` names
-/// and hardlinks that leave the folder, and keeps an absolute name inside it; the 7z reader refuses absolute and
-/// `..` names), then checked, and a refused archive's folder is deleted.
+/// leaves the folder (absolute, `..`). `pack import` and `updates --fetch` go through this. Every other archive is
+/// handled differently: tar and 7z downloads (`updates --fetch`) and every archive `nr assemble` reads, zips
+/// included, are unpacked into kitbash's own staging folder first (bsdtar itself refuses `..` names and hardlinks
+/// that leave the folder, and keeps an absolute name inside it; the 7z reader refuses absolute and `..` names), then
+/// checked, and a refused archive's folder is deleted.
 pub(crate) fn unzip_checked(zip: &Path, into: &Path) -> Result<()> {
     let mut z = zip::ZipArchive::new(std::fs::File::open(zip)?).with_context(|| format!("{} is not a zip", zip.display()))?;
     for i in 0..z.len() {

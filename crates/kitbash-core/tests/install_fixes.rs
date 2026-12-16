@@ -131,6 +131,24 @@ fn sync_reports_kept_edits_and_leftover_plugin_folder() {
     assert!(!root.join("OtterRR").exists() && !root.join("OptiScaler").exists());
 }
 
+/// The placing step itself (what `install --force` reaches) never lets a pack file take a game folder's place, and
+/// a refused install leaves the game folder as it was.
+#[test]
+fn a_pack_file_never_replaces_a_game_folder() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    std::env::set_var("KITBASH_HOME", tmp.path().join("home"));
+    let root = tmp.path().join("game");
+    write(&root, &[("game.exe", "MZ"), ("Plugins/theirs.asi", "game's own")]);
+    let v = tmp.path().join("v");
+    write(&v, &[("a.dll", "a"), ("plugins", "a file")]);
+    let p = import(&v, "swap", "1");
+    let e = install::install_dir(&root, "manual:swap", &p, InstallMode::Copy).unwrap_err();
+    assert!(format!("{e:#}").contains("the game has a folder with that name"), "{e:#}");
+    assert_eq!(std::fs::read_to_string(root.join("Plugins/theirs.asi")).unwrap(), "game's own");
+    assert!(!root.join("a.dll").exists(), "a refused install is rolled back");
+}
+
 /// Link mode with an OptiScaler v10 style pack: DLLs and plugins are links into the store, configuration files are
 /// copies the user can edit, and uninstall leaves nothing behind.
 #[test]

@@ -14,7 +14,8 @@ function toast(msg, err = false) {
   t.textContent = msg;
   t.className = "show" + (err ? " err" : "");
   clearTimeout(toast.h);
-  toast.h = setTimeout(() => (t.className = ""), err ? 7000 : 3000);
+  // a long message (a list of left-out files, say) stays up long enough to read
+  toast.h = setTimeout(() => (t.className = ""), err ? 7000 : msg.length > 120 ? 12000 : 3000);
 }
 
 async function call(cmd, args) {
@@ -351,7 +352,8 @@ $("#opti-builds").addEventListener("click", async (ev) => {
   b.textContent = "Importing…";
   try {
     const p = await call("opti_import", { channel: b.dataset.opti });
-    toast(`OptiScaler ${p.version} imported and active.`);
+    const left = p.left_out && p.left_out.length ? ` Left out: ${p.left_out.join(", ")}.` : "";
+    toast(`OptiScaler ${p.version} imported and active.${left}`);
   } finally {
     loadPacks();
   }
@@ -399,7 +401,7 @@ $("#upd-list").addEventListener("click", async (ev) => {
   b.textContent = "Downloading…";
   try {
     const p = await call("updates_fetch", { item: updItems[Number(b.dataset.upd)] });
-    const left = p.left_out && p.left_out.length ? ` Left out of the pack: ${p.left_out.join(", ")}.` : "";
+    const left = p.left_out && p.left_out.length ? ` Left out: ${p.left_out.join(", ")}.` : "";
     toast(`${p.id} ${p.version} is active. Use Sync on the Installed tab to move games to it (pinned games stay).${left}`);
   } finally {
     loadPacks();

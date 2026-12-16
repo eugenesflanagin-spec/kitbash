@@ -248,8 +248,8 @@ async fn opti_builds() -> R<Vec<optiscaler::Build>> {
 }
 
 #[tauri::command]
-async fn opti_import(channel: String) -> R<Pack> {
-    blocking(move || optiscaler::import_goverlay(&channel)).await
+async fn opti_import(channel: String) -> R<Fetched> {
+    blocking(move || optiscaler::import_goverlay_report(&channel).map(|(p, left_out)| Fetched { id: p.id, version: p.version, left_out })).await
 }
 
 #[derive(Serialize)]

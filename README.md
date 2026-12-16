@@ -63,9 +63,10 @@ was when you uninstall.
   personal, noncommercial use only (`nr fetch` says so under each OtterRR download; delete `otterrr-package` from
   your `sources.json` to stop it). kitbash never bundles or redistributes any of these projects' files, and leaves
   NVIDIA runtimes and NVIDIA downloader scripts (such as OptiScaler's `Streamlined_fetcher_windows.bat`) out of packs, at any
-  folder depth. GitLab files are taken only from the project's own package registry. A zip with a symlink or a
-  path that leaves its folder is refused before anything is written; a tar or 7z is unpacked into kitbash's own
-  staging folder, checked, and on refusal deleted, so nothing lands outside it.
+  folder depth. GitLab files are taken only from the project's own package registry. `pack import` and `updates --fetch`
+  refuse a zip with a symlink or a path that leaves its folder before anything is written; tar and 7z downloads,
+  and every archive `nr assemble` reads (zips too), are unpacked into kitbash's own staging folder, checked, and on
+  refusal deleted, so nothing lands outside it.
 - **DLSSNR-AMD's package:** `kitbash nr fetch` downloads DLSSNR-AMD's package, which includes its XOR difference files and calibration tables (upstream states they contain none of NVIDIA's weights); kitbash does not copy them into packs, and the weights only exist after your own model step with your own DLL.
 - **Trademarks:** DLSS and NVIDIA are trademarks of NVIDIA Corporation. AMD, Radeon, RDNA and FidelityFX/FSR are
   trademarks of Advanced Micro Devices, Inc. kitbash is an independent project, not affiliated with or endorsed by

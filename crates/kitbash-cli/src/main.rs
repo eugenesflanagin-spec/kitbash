@@ -661,7 +661,10 @@ fn main() -> Result<()> {
                 }
             }
             OptiCmd::Import { channel } => {
-                let p = optiscaler::import_goverlay(&channel)?;
+                let (p, left) = optiscaler::import_goverlay_report(&channel)?;
+                for l in &left {
+                    println!("left out: {l}");
+                }
                 println!("optiscaler@{} is the active pack ({} files). Install it with: kitbash install <game> optiscaler", p.version, p.files.len());
             }
             OptiCmd::Ini { game, all } => {
