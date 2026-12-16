@@ -87,16 +87,30 @@ pub fn default_sources() -> Vec<Source> {
             loader: None,
             raw: true,
         },
-        // TheAutomatic's OpenRR-ASI release zip, fetched from its official GitHub release onto the
-        // user's machine only (never bundled or redistributed by kitbash). Its own code and binaries
-        // are PolyForm Noncommercial 1.0.0 (upstream OpenRR and DLSSNR-AMD parts are MIT):
-        // personal, noncommercial use only. See CREDITS.md for its required notices.
+        // TheAutomatic's OtterRR (formerly OpenRR-ASI: the same GitHub repository, renamed; GitHub redirects the old name) zip,
+        // fetched from its official GitHub release onto the user's machine only (never bundled or redistributed by
+        // kitbash). Its own code, parameter packages and binaries are PolyForm Noncommercial 1.0.0 (the upstream OpenRR
+        // 0.1.0-0.1.7 and DLSSNR-AMD parts are MIT): personal, noncommercial use only. See CREDITS.md for its required
+        // notices. Since v2.0.1 the zip is `OtterRR-v<version>.zip` (earlier `…-OptiScaler.zip`); every release also has
+        // a `<zip>.sha256` side file, which [`pick_asset`] skips.
         Source {
-            pack: "openrr-asi-package".into(),
+            pack: OTTERRR_PACK.into(),
             kind: "github".into(),
             channel: None,
-            repo: Some("TheAutomatic/OpenRR-ASI".into()),
-            asset: Some("-OptiScaler.zip".into()),
+            repo: Some(OTTERRR_REPO.into()),
+            asset: Some(".zip".into()),
+            prerelease: false,
+            loader: None,
+            raw: true,
+        },
+        // Upstream OpenRR's own plugin for the official OptiScaler (`openrr-amd-asi-<version>.zip`, from 0.1.8;
+        // OpenNeuralRendering, GPL-3.0-or-later from 0.1.8, MIT up to 0.1.7): `nr assemble --openrr`.
+        Source {
+            pack: OPENRR_PLUGIN_PACK.into(),
+            kind: "github".into(),
+            channel: None,
+            repo: Some("OpenNeuralRendering/OpenRR".into()),
+            asset: Some("openrr-amd-asi-".into()),
             prerelease: false,
             loader: None,
             raw: true,
@@ -115,18 +129,62 @@ pub fn default_sources() -> Vec<Source> {
     ]
 }
 
+/// Download-only source of TheAutomatic's OtterRR release zip.
+pub const OTTERRR_PACK: &str = "otterrr-package";
+/// OtterRR's repository. `TheAutomatic/OpenRR-ASI` is its old name (GitHub redirects it).
+pub const OTTERRR_REPO: &str = "TheAutomatic/OtterRR";
+/// Download-only source of upstream OpenRR's plugin zip for the official OptiScaler.
+pub const OPENRR_PLUGIN_PACK: &str = "openrr-plugin-package";
+
+/// Bring a `sources.json` written by an older kitbash up to date:
+///
+/// * kitbash 0.2.0's `openrr-asi-package` (repo `TheAutomatic/OpenRR-ASI`, asset `-OptiScaler.zip`) becomes the
+///   OtterRR source: the repository was renamed and v2.0.1's zip no longer ends in `-OptiScaler.zip`.
+/// * Download-only sources added since (the OptiScaler nightlies, OtterRR, OpenRR's plugin) are added when missing.
+///
+/// Everything else the user wrote is kept as it is.
+pub fn migrate_sources(mut v: Vec<Source>) -> Vec<Source> {
+    for s in &mut v {
+        let old_repo = s.repo.as_deref().is_some_and(|r| r.eq_ignore_ascii_case("TheAutomatic/OpenRR-ASI"));
+        if s.pack == "openrr-asi-package" || old_repo {
+            s.pack = OTTERRR_PACK.into();
+            s.repo = Some(OTTERRR_REPO.into());
+            if s.asset.as_deref().is_none_or(|a| a.eq_ignore_ascii_case("-OptiScaler.zip")) {
+                s.asset = Some(".zip".into());
+            }
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    v.retain(|s| !s.raw || seen.insert(s.pack.clone()));
+    for d in default_sources().into_iter().filter(|d| d.raw) {
+        if !v.iter().any(|s| s.pack == d.pack) {
+            v.push(d);
+        }
+    }
+    v
+}
+
 /// The raw (download-only) sources, for `kitbash nr fetch`. With `pre`, prereleases count too
-/// (OpenRR-ASI publishes many of its builds as prereleases).
+/// (OtterRR and the old OpenRR-ASI publish some builds as prereleases).
 pub fn raw_sources(pre: bool) -> Vec<Source> {
     let mut v: Vec<Source> = sources().into_iter().filter(|s| s.raw).collect();
-    // a sources.json written before the nightly source existed still gets it
-    if !v.iter().any(|s| s.pack == "optiscaler-nightly-package") {
-        v.extend(default_sources().into_iter().filter(|s| s.pack == "optiscaler-nightly-package"));
-    }
     for s in &mut v {
         s.prerelease |= pre;
     }
     v
+}
+
+/// Checksum and signature side files a release publishes next to its archives (`OtterRR-v2.0.1.zip.sha256`).
+const SIDE_FILES: &[&str] = &[".sha256", ".sha512", ".sha1", ".md5", ".asc", ".sig", ".minisig", ".sigstore", ".sbom.json"];
+
+/// The release asset to download: its name contains `want` (case-insensitive), it is not a checksum or signature
+/// side file (unless `want` asks for one), and a name that ends with `want` wins over one that only contains it.
+/// `names` are the asset names in the release's order; returns the index of the pick.
+pub fn pick_asset(names: &[&str], want: &str) -> Option<usize> {
+    let want = want.to_lowercase();
+    let side = |n: &str| SIDE_FILES.iter().any(|x| n.ends_with(x)) && !SIDE_FILES.iter().any(|x| want.ends_with(x));
+    let hits: Vec<(usize, String)> = names.iter().map(|n| n.to_lowercase()).enumerate().filter(|(_, n)| n.contains(&want) && !side(n)).collect();
+    hits.iter().find(|(_, n)| n.ends_with(&want)).or(hits.first()).map(|(i, _)| *i)
 }
 
 /// Check the given sources (see [`check`]).
@@ -156,7 +214,10 @@ fn check_gitlab(project: &str, want: &str) -> Result<Option<GitlabAsset>> {
     };
     let want = want.to_lowercase();
     let links = rel["assets"]["links"].as_array().cloned().unwrap_or_default();
-    let mut hits: Vec<&serde_json::Value> = links.iter().filter(|l| l["name"].as_str().is_some_and(|n| n.to_lowercase().contains(&want))).collect();
+    let mut hits: Vec<&serde_json::Value> = links
+        .iter()
+        .filter(|l| l["name"].as_str().is_some_and(|n| pick_asset(&[n], &want).is_some()))
+        .collect();
     hits.sort_by_key(|l| !l["name"].as_str().unwrap_or("").contains("x86_64"));
     let link = hits.first().with_context(|| format!("{project} {}: no asset matching '{want}'", rel["tag_name"]))?;
     let url = link["url"].as_str().context("asset without url")?.to_string();
@@ -195,8 +256,13 @@ fn sources_path() -> PathBuf {
     paths::config_dir().join("sources.json")
 }
 
+/// The pack sources: `<config>/sources.json` when there is one (brought up to date, see [`migrate_sources`]),
+/// otherwise [`default_sources`].
 pub fn sources() -> Vec<Source> {
-    std::fs::read_to_string(sources_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(default_sources)
+    match std::fs::read_to_string(sources_path()).ok().and_then(|t| serde_json::from_str(&t).ok()) {
+        Some(v) => migrate_sources(v),
+        None => default_sources(),
+    }
 }
 
 pub fn save_sources(s: &[Source]) -> Result<()> {
@@ -425,11 +491,10 @@ fn check_one(s: &Source) -> Result<Option<Available>> {
                 .iter()
                 .find(|r| !r["draft"].as_bool().unwrap_or(false) && (s.prerelease || !r["prerelease"].as_bool().unwrap_or(false)));
             let Some(rel) = rel else { return Ok(None) };
-            let want = s.asset.as_deref().unwrap_or("").to_lowercase();
-            let asset = rel["assets"]
-                .as_array()
-                .and_then(|a| a.iter().find(|x| x["name"].as_str().is_some_and(|n| n.to_lowercase().contains(&want))))
-                .with_context(|| format!("{repo} {}: no asset matching '{want}'", rel["tag_name"]))?;
+            let want = s.asset.as_deref().unwrap_or("");
+            let assets = rel["assets"].as_array().cloned().unwrap_or_default();
+            let names: Vec<&str> = assets.iter().map(|x| x["name"].as_str().unwrap_or("")).collect();
+            let asset = pick_asset(&names, want).map(|i| &assets[i]).with_context(|| format!("{repo} {}: no asset matching '{want}'", rel["tag_name"]))?;
             let mut a = mk(store_version(rel["tag_name"].as_str().unwrap_or("unknown")), format!("GitHub {repo}"));
             a.url = asset["browser_download_url"].as_str().map(String::from);
             a.sha256 = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(String::from);
@@ -615,6 +680,12 @@ mod tests {
         assert_eq!(version_cmp("0.1.7.1", "0.1.7"), Greater);
         assert_eq!(version_cmp("0.1.0-hotfix", "0.1.0"), Greater);
         assert_eq!(version_cmp("1.0", "1.0.1"), Less);
+        // the 12-16 upstream releases
+        assert_eq!(version_cmp("0.1.1-alpha-hotfix", "0.1.1-alpha"), Greater);
+        assert_eq!(version_cmp("0.1.1-alpha", "0.1.0-hotfix"), Greater);
+        assert_eq!(version_cmp("2.0.1", "0.1.8plus2"), Greater, "OtterRR after the last OpenRR-ASI build");
+        assert_eq!(version_cmp("2.0.1", "2.0.0-alpha"), Greater);
+        assert_eq!(version_cmp("nightly-20261216", "nightly-20261215"), Greater);
     }
 
     /// Serve `body` once over plain HTTP on 127.0.0.1; returns the URL.
@@ -688,16 +759,64 @@ mod tests {
         // OptiScaler nightlies are all GitHub prereleases: the source must count them
         let n = s.iter().find(|x| x.pack == "optiscaler-nightly-package").expect("nightly source");
         assert!(n.raw && n.prerelease && n.repo.as_deref() == Some("optiscaler/OptiScaler-nightly"));
-        // OpenRR-ASI counts prereleases only when asked (`nr fetch --pre`)
-        assert!(!s.iter().find(|x| x.pack == "openrr-asi-package").unwrap().prerelease);
+        // OtterRR counts prereleases only when asked (`nr fetch --pre`)
+        let o = s.iter().find(|x| x.pack == OTTERRR_PACK).expect("OtterRR source");
+        assert!(o.raw && !o.prerelease && o.repo.as_deref() == Some("TheAutomatic/OtterRR"));
+        assert!(s.iter().any(|x| x.pack == OPENRR_PLUGIN_PACK && x.raw && x.repo.as_deref() == Some("OpenNeuralRendering/OpenRR")));
         // only the projects' own official releases
         for x in &s {
             let r = x.repo.as_deref().unwrap_or("");
             assert!(
-                r.is_empty() || r.starts_with("optiscaler/") || r == "mochizuki0323/DLSSNR-AMD" || r == "TheAutomatic/OpenRR-ASI",
+                r.is_empty()
+                    || r.starts_with("optiscaler/")
+                    || ["mochizuki0323/DLSSNR-AMD", "TheAutomatic/OtterRR", "OpenNeuralRendering/OpenRR"].contains(&r),
                 "unexpected source {r}"
             );
         }
+    }
+
+    /// The assets the releases really publish (2026-12-16): OtterRR v2.0.1 and v1.0.3, OpenRR 0.2.0, an OptiScaler
+    /// nightly, DLSSNR-AMD 0.1.1-alpha-hotfix.
+    #[test]
+    fn assets_are_picked_by_name_and_side_files_skipped() {
+        let otter2 = ["OtterRR-v2.0.1.zip.sha256", "OtterRR-v2.0.1.zip"];
+        assert_eq!(pick_asset(&otter2, ".zip"), Some(1), "the .sha256 side file is never the download");
+        let otter1 = ["OtterRR-v1.0.3-OptiScaler.zip", "OtterRR-v1.0.3-OptiScaler.zip.sha256"];
+        assert_eq!(pick_asset(&otter1, ".zip"), Some(0));
+        // kitbash 0.2.0's filter finds nothing in v2.0.1 (why the source changed) and still skips the side file
+        assert_eq!(pick_asset(&otter2, "-OptiScaler.zip"), None);
+        assert_eq!(pick_asset(&["OtterRR-v2.0.0-alpha-OptiScaler.zip.sha256"], "-OptiScaler.zip"), None);
+        // asking for the side file itself works
+        assert_eq!(pick_asset(&otter2, ".zip.sha256"), Some(0));
+        let openrr = ["openrr-0.2.0.zip", "openrr-amd-asi-0.2.0.zip", "openrr-gfx11-0.2.0.zip", "SHA256SUMS.txt"];
+        assert_eq!(pick_asset(&openrr, "openrr-amd-asi-"), Some(1));
+        assert_eq!(pick_asset(&["OptiScaler_v10.0.0-pre1_20261216_dc0e2a1f.7z"], ".7z"), Some(0));
+        let mochi = ["DLSSNR-AMD-lang-CJK-0.1.1-alpha-hotfix.zip", "DLSSNR-AMD-Vulkan-Linux-0.1.1-alpha-hotfix-x86_64.tar.gz"];
+        assert_eq!(pick_asset(&mochi, "Vulkan-Linux-"), Some(1));
+        assert_eq!(pick_asset(&mochi, "nothing"), None);
+    }
+
+    #[test]
+    fn old_sources_json_is_brought_up_to_date() {
+        // what kitbash 0.2.0 wrote, plus a source the user added
+        let old: Vec<Source> = serde_json::from_str(
+            r#"[{"pack":"optiscaler","kind":"goverlay","channel":"edge","loader":"OptiScaler.dll"},
+                {"pack":"dlssnr-amd-package","kind":"gitlab","repo":"mochizuki0323/DLSSNR-AMD","asset":"Vulkan-Linux-","raw":true},
+                {"pack":"openrr-asi-package","kind":"github","repo":"TheAutomatic/OpenRR-ASI","asset":"-OptiScaler.zip","raw":true},
+                {"pack":"mine","kind":"github","repo":"someone/thing","asset":".zip"}]"#,
+        )
+        .unwrap();
+        let v = migrate_sources(old);
+        let o = v.iter().find(|s| s.pack == OTTERRR_PACK).expect("OpenRR-ASI became OtterRR");
+        assert_eq!((o.repo.as_deref(), o.asset.as_deref()), (Some(OTTERRR_REPO), Some(".zip")));
+        assert!(!v.iter().any(|s| s.pack == "openrr-asi-package"));
+        assert_eq!(v.iter().filter(|s| s.pack == OTTERRR_PACK).count(), 1, "no duplicate");
+        for p in ["optiscaler-nightly-package", OPENRR_PLUGIN_PACK, "dlssnr-amd-package"] {
+            assert!(v.iter().any(|s| s.pack == p), "{p} added or kept");
+        }
+        assert!(v.iter().any(|s| s.pack == "mine" && s.repo.as_deref() == Some("someone/thing")), "the user's own source stays");
+        // a current list is left as it is
+        assert_eq!(migrate_sources(default_sources()), default_sources());
     }
 
     #[test]
