@@ -1803,18 +1803,27 @@ which you download (or ask kitbash to download onto your own PC) under their own
 
 | Project | Author | Licence | Used for |
 |---|---|---|---|
-| OptiScaler (github.com/optiscaler/OptiScaler, …/OptiScaler-nightly) | OptiScaler contributors | GPL-3.0 | imported and installed unmodified; ini editor; log check |
+| OptiScaler (github.com/optiscaler/OptiScaler, …/OptiScaler-nightly) | OptiScaler contributors | GPL-3.0 | imported and installed with file contents unmodified (NVIDIA files and downloaders left out); `nr assemble` sets two `OptiScaler.ini` keys; ini editor; log check |
 | DLSSNR-AMD (gitlab.com/mochizuki0323/DLSSNR-AMD) | mochizuki0323 | MIT | `nr fetch`, `nr assemble` |
 | OtterRR, formerly OpenRR-ASI (github.com/TheAutomatic/OtterRR) | TheAutomatic | PolyForm Noncommercial 1.0.0 | `nr fetch`, `nr assemble --rr`; personal noncommercial use only |
 | OpenRR (github.com/OpenNeuralRendering/OpenRR) | Matheus Ferreira / OpenNR | GPL-3.0-or-later from 0.1.8 (MIT up to 0.1.7) | `nr fetch`, `nr assemble --rr` (its own plugin zip); upstream of OtterRR's kernels |
 | GOverlay (github.com/benjamimgois/goverlay) | Benjamim Gois and contributors | GPL-3.0 | optional settings and export target |
 | ngx-fsr4 (github.com/eugenesflanagin-spec/ngx-fsr4) | Eugene Flanagin | MIT | DLSS → FSR 4 tab |
 | drirc Profile Manager (not yet published) | Eugene Flanagin | MIT | Driver Profiles |
-| Mesa | Mesa contributors | MIT | the `rdna4-glass-flicker` recipe (Mesa issue 15005) |
+| Mesa (gitlab.freedesktop.org/mesa/mesa) | Mesa contributors | MIT for the core, some parts other licences | the `rdna4-glass-flicker` recipe (Mesa issue 15005); `nr system` Mesa check |
+| Steam (store.steampowered.com) | Valve | proprietary | library scan reads its files |
+| Proton (github.com/ValveSoftware/Proton) | Valve and contributors | BSD-3-Clause (Proton's own files); components under their own | finds Proton builds, reads logs |
+| Wine (gitlab.winehq.org/wine/wine) | the Wine project authors | LGPL-2.1-or-later | edits a prefix's `user.reg` DLL overrides |
 
 **Inside OptiScaler's release archive** (downloaded only when you ask): AMD FidelityFX SDK DLLs (1.x: MIT; 2.x: AMD's
-FidelityFX SDK licence), Intel XeSS DLLs (Intel Simplified Software License) and Microsoft DirectX runtime files, each
-under its own licence. kitbash itself ships none of them. Details are in CREDITS.md.
+FidelityFX SDK licence), Intel XeSS DLLs (Intel Simplified Software License), Microsoft DirectX 12 Agility SDK runtime
+files (Microsoft's DirectX licence terms), fakenvapi (MIT) and dlssg-to-fsr3 (GPL-3.0), each under its own licence.
+
+**Inside DLSSNR-AMD's package:** Dear ImGui (MIT) and the Inter font (SIL OFL 1.1). **Inside OtterRR's zip** (its
+`OtterRR_THIRD_PARTY.md`): parts of OpenRR and DLSSNR-AMD (MIT), the OptiScaler plugin SDK header (MIT), MinHook
+(BSD-2-Clause), Khronos Vulkan-Headers (Apache-2.0 OR MIT) and Noto Sans CJK SC (SIL OFL 1.1).
+
+kitbash itself ships none of them. Links for every component are in CREDITS.md.
 
 **OtterRR (formerly OpenRR-ASI) required notices**, reproduced verbatim from its NOTICE file (v2.0.1):
 
@@ -1829,8 +1838,9 @@ under its own licence. kitbash itself ships none of them. Details are in CREDITS
 - kitbash is built with anyhow, serde, serde_json, serde_yaml_ng, clap, dirs, walkdir, sha2, hex, rusqlite (with
   bundled SQLite, public domain), zip, chrono, ureq, sevenz-rust, libc and tempfile, plus Tauri 2 and
   tauri-plugin-dialog.
-- Most are MIT and/or Apache-2.0. Some are under other open-source licences: MPL-2.0, Unicode-3.0, ISC, BSD-3-Clause,
-  Zlib, Unlicense, CDLA-Permissive-2.0 and CC0-1.0.
+- The crates kitbash uses directly are MIT and/or Apache-2.0, except sevenz-rust (Apache-2.0) and walkdir
+  (Unlicense OR MIT); CREDITS.md has the table. Further down the tree some are under other open-source licences:
+  MPL-2.0, Unicode-3.0, ISC, BSD-3-Clause, Zlib, Unlicense, CDLA-Permissive-2.0 and CC0-1.0.
 - `cargo metadata` lists every crate with its licence.
 
 **Trademarks:** see 1.3.

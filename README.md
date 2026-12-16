@@ -5,7 +5,9 @@ kitbash is Copyright (C) 2026 by Eugene Flanagin. Licensed under the MIT License
 kitbash works with these projects (each under its own licence; kitbash ships none of their files):
 OptiScaler (GPL-3.0), DLSSNR-AMD by mochizuki0323 (MIT), OtterRR (formerly OpenRR-ASI) by TheAutomatic (PolyForm
 Noncommercial 1.0.0), OpenRR by OpenNeuralRendering (GPL-3.0-or-later from 0.1.8, MIT before), GOverlay by Benjamim
-Gois (GPL-3.0), and the author's own ngx-fsr4 and drirc Profile Manager (not yet published). Full list, links and required notices: [CREDITS.md](CREDITS.md).
+Gois (GPL-3.0), and the author's own ngx-fsr4 and drirc Profile Manager (not yet published). Full list, links and
+licences (including the components inside those archives, Steam, Proton, Wine, Mesa and the Rust crates) and the
+required notices: [CREDITS.md](CREDITS.md).
 
 ---
 
@@ -48,8 +50,8 @@ was when you uninstall.
 ## Legal
 
 - **kitbash ships no third-party binaries and no neural-network weights, and it downloads nothing from NVIDIA.**
-  OptiScaler's official release archive, which kitbash downloads only when you ask it to, includes AMD FidelityFX and Intel XeSS DLLs under their own licences; kitbash itself ships none of them. (The archive also carries Microsoft DirectX runtime files and community helper DLLs (such as fakenvapi), each with its
-  licence in the archive's `Licenses` folder.)
+  OptiScaler's official release archive, which kitbash downloads only when you ask it to, includes AMD FidelityFX and Intel XeSS DLLs under their own licences; kitbash itself ships none of them. (The archive also carries Microsoft DirectX runtime files and community helper DLLs: fakenvapi, MIT, and
+  dlssg-to-fsr3, GPL-3.0. Every component, with its link and licence, is listed in [CREDITS.md](CREDITS.md).)
 - **You supply your own files.** DLSS DLLs (`nvngx_dlss.dll`, `nvngx_dlssd.dll`, `nvngx_dlssg.dll`) and the model
   files the NR plugin reads (`CC_*.bin`) are files you already have. You are responsible for having the right to use
   them under their licences. kitbash only copies them from a folder you name into your own local store.
