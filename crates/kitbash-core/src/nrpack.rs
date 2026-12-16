@@ -739,9 +739,11 @@ fn network_state(dir: &Path, name: &str) -> NetworkState {
 /// Warnings about the RR plugins in one plugins folder (`names` = the `.asi` file names there):
 /// two RR plugins at once, and an RR plugin renamed to load late (OtterRR's README: never `*-loadlate.asi`).
 pub fn rr_plugin_warnings(names: &[String]) -> Vec<String> {
-    let low: Vec<String> = names.iter().map(|n| n.to_ascii_lowercase()).collect();
-    let is_rr = |n: &str| n.starts_with("otterrr") || n.starts_with("openrr-amd");
-    let rr: Vec<&String> = low.iter().filter(|n| is_rr(n)).collect();
+    let is_rr = |n: &str| {
+        let n = n.to_ascii_lowercase();
+        n.starts_with("otterrr") || n.starts_with("openrr-amd")
+    };
+    let rr: Vec<&String> = names.iter().filter(|n| is_rr(n)).collect();
     let mut w = Vec::new();
     if rr.len() > 1 {
         w.push(format!(
@@ -749,7 +751,7 @@ pub fn rr_plugin_warnings(names: &[String]) -> Vec<String> {
             rr.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
         ));
     }
-    for n in rr.iter().filter(|n| n.contains("-loadlate")) {
+    for n in rr.iter().filter(|n| n.to_ascii_lowercase().contains("-loadlate")) {
         w.push(format!("{n}: an RR plugin must not load late (rename it without -loadlate); it misses the device start-up"));
     }
     w
