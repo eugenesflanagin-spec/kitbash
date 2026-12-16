@@ -24,7 +24,8 @@ was when you uninstall.
   to `<game>/.kitbash/backup/`, and uninstall restores the folder byte for byte. `sync` moves every game to the active
   version (games you pinned stay where they are).
 - **Loader mods (OptiScaler and similar):** installed under one of OptiScaler's documented file names (`dxgi.dll` by
-  default, or the one you choose). kitbash never replaces another mod's DLL unless you force it, and it writes the
+  default, or the one you choose). kitbash never replaces another mod's loader DLL unless you force it (other game
+  files a pack replaces are backed up and restored, names matched without regard to case), and it writes the
   matching Wine DLL override into the game's prefix, so no launch options are needed.
 - **OptiScaler:** import GOverlay's builds or the official release, edit a game's `OptiScaler.ini` in a settings
   editor built from the file's own comments, and read `OptiScaler.log` to see whether (and as what) it loaded.
@@ -59,8 +60,11 @@ was when you uninstall.
   (optiscaler/OptiScaler, optiscaler/OptiScaler-nightly), DLSSNR-AMD (gitlab.com/mochizuki0323/DLSSNR-AMD), OtterRR
   (github.com/TheAutomatic/OtterRR, formerly OpenRR-ASI) and OpenRR (github.com/OpenNeuralRendering/OpenRR), onto your
   own PC. **OtterRR is licensed for noncommercial use only** (PolyForm Noncommercial 1.0.0): fetch and use it for
-  personal, noncommercial use only. kitbash never bundles or redistributes any of these projects' files, and leaves
-  OptiScaler's `Streamlined_fetcher_windows.bat` (an NVIDIA downloader) out of packs.
+  personal, noncommercial use only (`nr fetch` says so under each OtterRR download; delete `otterrr-package` from
+  your `sources.json` to stop it). kitbash never bundles or redistributes any of these projects' files, and leaves
+  NVIDIA runtimes and OptiScaler's `Streamlined_fetcher_windows.bat` (an NVIDIA downloader) out of packs, at any
+  folder depth. GitLab files are taken only from the project's own package registry, and archives with symlinks or
+  paths that leave their folder are refused.
 - **DLSSNR-AMD's package:** `kitbash nr fetch` downloads DLSSNR-AMD's package, which includes its XOR difference files and calibration tables (upstream states they contain none of NVIDIA's weights); kitbash does not copy them into packs, and the weights only exist after your own model step with your own DLL.
 - **Trademarks:** DLSS and NVIDIA are trademarks of NVIDIA Corporation. AMD, Radeon, RDNA and FidelityFX/FSR are
   trademarks of Advanced Micro Devices, Inc. kitbash is an independent project, not affiliated with or endorsed by

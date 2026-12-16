@@ -926,10 +926,11 @@ This capture was taken on 2026-12-16 on a fresh setup with no packs yet.
   - `no newer release for PACK than the active version`: nothing to fetch (or the check failed, as shown above).
   - `the source publishes no SHA-256…`: see "No published SHA-256" above.
   - `only https:// downloads are allowed`: a source in your `sources.json` points at a plain-http address.
-- **Your own sources:** in `~/.config/kitbash/sources.json` (see 8.4). A file written by an older kitbash is brought
-  up to date once, the first time kitbash 0.3.0 reads it: the built-in `openrr-asi-package` becomes `otterrr-package`,
-  and new download-only sources are added. After that the file is read exactly as written, so a source you remove
-  stays removed. Sources you added yourself are never changed.
+- **Your own sources:** in `~/.config/kitbash/sources.json` (see 8.4). A list written by kitbash 0.2.0 (it has the
+  built-in `openrr-asi-package`) is brought up to date once, the first time kitbash 0.3.0 reads it:
+  `openrr-asi-package` becomes `otterrr-package`, and new download-only sources are added. Any other file is used
+  exactly as written, and after that one update so is a 0.2.0 list: a source you remove stays removed. Sources you
+  added yourself are never changed.
 - **A `sources.json` with a typo** is reported (`could not check …/sources.json: not valid JSON …`) and no source is
   checked or downloaded until you fix or delete the file. kitbash never rewrites a file it cannot read.
 
@@ -1660,11 +1661,12 @@ lists the rules it follows, where every file lives, and the settings files you m
 | `loader` | loader file for the imported pack, e.g. `OptiScaler.dll` |
 | `raw` | download only, never import |
 
-When the file doesn't exist, kitbash uses its built-in sources. A file written by an older kitbash is updated
-once: kitbash adds the built-in download-only sources it lacks (`raw: true`, for example `otterrr-package`), renames
-the built-in `openrr-asi-package` to `otterrr-package`, saves the file and writes `sources.schema` next to it. From
-then on (and for any file you write yourself on 0.3.0) the file is used exactly as written: to stop `kitbash nr
-fetch` downloading something, delete its entry and it stays deleted. Delete `sources.schema` to run the update again.
+When the file doesn't exist, kitbash uses its built-in sources. A list written by kitbash 0.2.0 (recognised by its
+built-in download-only `openrr-asi-package` on `TheAutomatic/OpenRR-ASI`) is updated once: kitbash renames that
+source to `otterrr-package`, adds the built-in download-only sources it lacks (`raw: true`), and saves the file. The
+first time kitbash reads sources it writes `sources.schema` next to `sources.json`; from then on, and for any file
+that is not a 0.2.0 list, the file is used exactly as written. To stop `kitbash nr fetch` downloading something,
+delete its entry and it stays deleted.
 
 **`~/.config/kitbash/drirc-recipes.json`:** your own driver-profile recipes, in the same format as the built-in
 `crates/kitbash-core/data/drirc-recipes.json`. A recipe with the same `id` replaces the built-in one.
@@ -1813,7 +1815,7 @@ which you download (or ask kitbash to download onto your own PC) under their own
 | ngx-fsr4 (github.com/eugenesflanagin-spec/ngx-fsr4) | Eugene Flanagin | MIT | DLSS → FSR 4 tab |
 | drirc Profile Manager (not yet published) | Eugene Flanagin | MIT | Driver Profiles |
 | Mesa (gitlab.freedesktop.org/mesa/mesa) | Mesa contributors | MIT for the core, some parts other licences | the `rdna4-glass-flicker` recipe (Mesa issue 15005); `nr system` Mesa check |
-| Steam (store.steampowered.com) | Valve | proprietary | library scan reads its files |
+| Steam (store.steampowered.com) | Valve | proprietary (see store.steampowered.com/subscriber_agreement) | library scan reads its files |
 | Proton (github.com/ValveSoftware/Proton) | Valve and contributors | BSD-3-Clause (Proton's own files); components under their own | finds Proton builds, reads logs |
 | Wine (gitlab.winehq.org/wine/wine) | the Wine project authors | LGPL-2.1-or-later | edits a prefix's `user.reg` DLL overrides |
 

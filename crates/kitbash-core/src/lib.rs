@@ -31,6 +31,16 @@ pub use store::{Pack, PackFile};
 pub(crate) mod testutil {
     use std::io::Write;
 
+    /// Point KITBASH_HOME at a temporary folder for the whole test process when no test has set it yet, so a
+    /// test that logs or writes config never reaches the real ~/.local/state or ~/.config.
+    pub fn sandbox() {
+        static HOME: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+        let d = HOME.get_or_init(|| tempfile::tempdir().unwrap());
+        if std::env::var_os("KITBASH_HOME").is_none() {
+            std::env::set_var("KITBASH_HOME", d.path());
+        }
+    }
+
     /// True when bsdtar (libarchive) is installed. Without it a test that needs it says so on the real stderr,
     /// which the test harness does not capture, so a green run without bsdtar is visible as such.
     pub fn have_bsdtar(test: &str) -> bool {
