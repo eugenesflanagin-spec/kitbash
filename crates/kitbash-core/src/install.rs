@@ -418,7 +418,7 @@ pub fn install(game: &Game, pack_id: &str, mode: InstallMode, force: bool) -> Re
     let pack = store::active(pack_id)?;
     let why = preflight(game, &pack);
     if !why.is_empty() && !force {
-        bail!("refusing to install into {}:\n  - {}\n(--force overrides)", game.title, why.join("\n  - "));
+        bail!("refusing to install into {}:\n  - {}\n(--force overrides these checks, except a pack file replacing a game folder, which is never allowed)", game.title, why.join("\n  - "));
     }
     install_dir(&game.target_dir(), &game.key, &pack, mode)
 }

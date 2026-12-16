@@ -215,7 +215,7 @@ pub fn install(game: &Game, pack_id: &str, mode: InstallMode, force: bool, name:
     let p = renamed(&pack, &name)?;
     let why = preflight(game, &pack, &name)?;
     if !why.is_empty() && !force {
-        bail!("refusing to install into {}:\n  - {}\n(--force overrides)", game.title, why.join("\n  - "));
+        bail!("refusing to install into {}:\n  - {}\n(--force overrides these checks, except a pack file replacing a game folder, which is never allowed)", game.title, why.join("\n  - "));
     }
     let prev_override = match &game.prefix {
         Some(pfx) => set_override(pfx, &name)?,
