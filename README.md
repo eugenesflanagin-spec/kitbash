@@ -135,7 +135,8 @@ It covers:
 - step-by-step workflows, troubleshooting and an FAQ;
 - safety rules, file locations, settings files, a glossary, and credits.
 
-Rebuild the PDF with `docs/build-guide.sh` (needs pandoc and WeasyPrint). Changes: [CHANGELOG.md](CHANGELOG.md).
+Rebuild the PDF with `docs/build-guide.sh` (needs pandoc and WeasyPrint). `docs/check-guide-commands.py
+[--kitbash PATH]` checks that every `kitbash …` line in the guide and this README matches the real `--help`. Changes: [CHANGELOG.md](CHANGELOG.md).
 Credits and third-party notices: [CREDITS.md](CREDITS.md). Reporting security problems: [SECURITY.md](SECURITY.md).
 
 ## Status of optional helpers
