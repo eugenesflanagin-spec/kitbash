@@ -112,9 +112,14 @@ pub fn imports(path: &Path) -> Result<BTreeSet<String>> {
 /// A version-resource string (`OriginalFilename`, `ProductName` …) by scanning
 /// for its UTF-16 key; good enough to tell whose DLL sits in a slot.
 pub fn version_string(d: &[u8], key: &str) -> Option<String> {
-    let mut needle: Vec<u8> = key.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let utf16 = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+    // search inside the version resource: the same key can also be a string the program itself uses
+    // (OpenRR 0.2.0's plugin reads games' "ProductName" and has that string in its data before the resource)
+    let vi = utf16("VS_VERSION_INFO");
+    let start = d.windows(vi.len()).rposition(|w| w == vi).unwrap_or(0);
+    let mut needle = utf16(key);
     needle.extend([0, 0]);
-    let at = d.windows(needle.len()).position(|w| w == needle)?;
+    let at = start + d[start..].windows(needle.len()).position(|w| w == needle)?;
     // the value starts at the next 32-bit boundary
     let mut o = at + needle.len();
     o = (o + 3) & !3;
@@ -196,5 +201,27 @@ pub(crate) mod tests {
         d.extend("OptiScaler.dll\0".encode_utf16().flat_map(u16::to_le_bytes));
         assert_eq!(version_string(&d, "OriginalFilename").as_deref(), Some("OptiScaler.dll"));
         assert_eq!(version_string(&d, "ProductName"), None);
+    }
+
+    /// The key as a plain string in the program's data, before the version resource, is not the value.
+    #[test]
+    fn version_strings_come_from_the_version_resource() {
+        let u = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        let pad = |d: &mut Vec<u8>| {
+            while !d.len().is_multiple_of(4) {
+                d.push(0);
+            }
+        };
+        let mut d = vec![0u8; 4];
+        d.extend(u("ProductName\0LegalCopyright\0"));
+        pad(&mut d);
+        d.extend([0u8; 6]);
+        d.extend(u("VS_VERSION_INFO\0"));
+        pad(&mut d);
+        d.extend([0u8; 6]);
+        d.extend(u("ProductName\0"));
+        pad(&mut d);
+        d.extend(u("OpenRR\0"));
+        assert_eq!(version_string(&d, "ProductName").as_deref(), Some("OpenRR"));
     }
 }
