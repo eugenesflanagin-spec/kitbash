@@ -166,6 +166,27 @@ impl RrKind {
             _ => OPENRR_ASI,
         }
     }
+    /// The plugin's licence (SPDX). OpenRR's own plugin zips start at 0.1.8, which is GPL-3.0-or-later.
+    pub fn licence(self) -> &'static str {
+        match self {
+            RrKind::Otterrr | RrKind::OpenrrAsi => "PolyForm-Noncommercial-1.0.0 (personal, noncommercial use only)",
+            RrKind::Openrr => "GPL-3.0-or-later",
+        }
+    }
+    /// Where the project lives.
+    pub fn home(self) -> &'static str {
+        match self {
+            RrKind::Otterrr | RrKind::OpenrrAsi => "https://github.com/TheAutomatic/OtterRR",
+            RrKind::Openrr => "https://github.com/OpenNeuralRendering/OpenRR",
+        }
+    }
+    fn key(self) -> &'static str {
+        match self {
+            RrKind::Otterrr => "otterrr",
+            RrKind::OpenrrAsi => "openrr-asi",
+            RrKind::Openrr => "openrr",
+        }
+    }
     /// The plugin's data folder and settings file beside OptiScaler.dll.
     pub fn data(self) -> (&'static str, &'static str) {
         match self {
@@ -173,6 +194,38 @@ impl RrKind {
             _ => ("openrr-amd", "openrr-amd.ini"),
         }
     }
+}
+
+/// What `nr assemble` writes about the RR plugin it put in a pack (kind, version, licence, source zip), so
+/// `nr pack-info` never has to guess between the two plugins called `openrr-amd.asi`.
+pub const RR_RECORD: &str = "OptiScaler/Licenses/RR-PLUGIN.txt";
+
+fn write_rr_record(out: &Path, kind: RrKind, version: Option<&str>, zip: &Path) -> Result<()> {
+    let text = format!(
+        "RR plugin in this pack (written by kitbash nr assemble)\nkind: {}\nname: {}\nversion: {}\nlicence: {}\nproject: {}\nfrom: {} (sha256 {})\n",
+        kind.key(),
+        kind.label(),
+        version.unwrap_or("unknown"),
+        kind.licence(),
+        kind.home(),
+        zip.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+        store::sha256_file(zip)?
+    );
+    std::fs::write(out.join(RR_RECORD), text)?;
+    Ok(())
+}
+
+/// (kind, version) from a pack's [`RR_RECORD`]; None when there is none or it can't be read.
+fn read_rr_record(dir: &Path) -> Option<(RrKind, Option<String>)> {
+    let text = std::fs::read_to_string(dir.join(RR_RECORD)).ok()?;
+    let field = |k: &str| text.lines().find_map(|l| l.strip_prefix(k)).map(|v| v.trim().to_string());
+    let kind = match field("kind:")?.as_str() {
+        "otterrr" => RrKind::Otterrr,
+        "openrr-asi" => RrKind::OpenrrAsi,
+        "openrr" => RrKind::Openrr,
+        _ => return None,
+    };
+    Some((kind, field("version:").filter(|v| v != "unknown")))
 }
 
 pub const OTTERRR_ASI: &str = "OtterRR.asi";
@@ -615,6 +668,8 @@ fn add_rr_plugin(zip: &Path, tmp: &Path, out: &Path, notes: &mut Vec<String>) ->
     ));
     if checked > 0 {
         notes.push(format!("{checked} files of the RR zip match its own SHA256SUMS.txt"));
+    } else if kind == RrKind::Openrr {
+        notes.push("the RR zip has no SHA256SUMS.txt (OpenRR's releases ship one): its files were not checked against it".into());
     }
     if !other.is_empty() {
         other.sort();
@@ -638,6 +693,7 @@ fn add_rr_plugin(zip: &Path, tmp: &Path, out: &Path, notes: &mut Vec<String>) ->
         }
         RrKind::Openrr => notes.push("OpenRR is GPL-3.0-or-later (0.1.8 and newer): its LICENSE is in OptiScaler/Licenses/".into()),
     }
+    write_rr_record(out, kind, version.as_deref(), zip)?;
     Ok((kind, version))
 }
 
@@ -662,6 +718,8 @@ pub struct PackInfo {
     pub rr: Option<RrKind>,
     /// The RR plugin's version (kept under its kitbash 0.2.0 name).
     pub openrr: Option<String>,
+    /// The RR plugin's licence ([`RrKind::licence`]); None without one.
+    pub rr_licence: Option<String>,
     pub dlssd: Option<String>,
     /// The dlssd versions (first three parts) this RR plugin reads (empty without one).
     pub dlssd_ok_for_openrr: Vec<String>,
@@ -772,16 +830,32 @@ pub fn pack_info(dir: &Path) -> Result<PackInfo> {
     let ver = |p: &Path| std::fs::read(p).ok().and_then(|d| file_version(&d));
     let optiscaler = ver(&dir.join("OptiScaler.dll")).or_else(|| dir.join("OptiScaler.dll").is_file().then(|| "present (no version resource)".into()));
     let mut warnings = Vec::new();
+    // what `nr assemble` recorded, when it matches the plugin that is there
+    let record = read_rr_record(dir).filter(|(k, _)| plugins.join(k.plugin()).is_file());
     let (rr, openrr) = if otter.is_file() {
-        (Some(RrKind::Otterrr), Some(ver(&otter).unwrap_or_else(|| "unknown".into())))
+        (Some(RrKind::Otterrr), ver(&otter))
     } else if openrr_amd.is_file() {
-        // both projects call the plugin openrr-amd.asi; `nr assemble` files upstream OpenRR's LICENSE as
-        // OptiScaler/Licenses/OpenRR_LICENSE, and TheAutomatic's zips never had one there
-        let kind = if dir.join("OptiScaler/Licenses/OpenRR_LICENSE").is_file() { RrKind::Openrr } else { RrKind::OpenrrAsi };
-        (Some(kind), Some(ver(&openrr_amd).unwrap_or_else(|| "unknown".into())))
+        // both projects call the plugin openrr-amd.asi. Packs from kitbash 0.2.0 have no record: `nr assemble`
+        // filed upstream OpenRR's licence and notices as OptiScaler/Licenses/OpenRR_* (OpenRR_LICENSE,
+        // OpenRR_LICENSE.txt …), TheAutomatic's as OpenRR-ASI_* or not at all
+        let upstream_files = std::fs::read_dir(dir.join("OptiScaler/Licenses"))
+            .map(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().to_ascii_lowercase().starts_with("openrr_")))
+            .unwrap_or(false);
+        let kind = match record {
+            Some((k, _)) => k,
+            None if upstream_files => RrKind::Openrr,
+            None => RrKind::OpenrrAsi,
+        };
+        (Some(kind), ver(&openrr_amd))
     } else {
         (None, None)
     };
+    let openrr = rr.map(|k| {
+        openrr
+            .or_else(|| record.as_ref().filter(|(rk, _)| *rk == k).and_then(|(_, v)| v.clone()))
+            .unwrap_or_else(|| "unknown".into())
+    });
+    let rr_licence = rr.map(|k| k.licence().to_string());
     let names: Vec<String> = std::fs::read_dir(&plugins)
         .map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.to_ascii_lowercase().ends_with(".asi")).collect())
         .unwrap_or_default();
@@ -825,7 +899,7 @@ pub fn pack_info(dir: &Path) -> Result<PackInfo> {
             warnings.push(format!("nvngx_dlssd.dll {d} is not one {} reads ({})", k.label(), want.join(", ")));
         }
     }
-    Ok(PackInfo { dir: dir.to_path_buf(), optiscaler, nr, rr, openrr, dlssd, dlssd_ok_for_openrr, start_model, networks, warnings })
+    Ok(PackInfo { dir: dir.to_path_buf(), optiscaler, nr, rr, openrr, rr_licence, dlssd, dlssd_ok_for_openrr, start_model, networks, warnings })
 }
 
 // ---------- GOverlay export ----------
@@ -926,7 +1000,7 @@ fn export_goverlay_to(pack: &Path, out: &Path, label: &str, forbidden: &[PathBuf
                 continue;
             }
             let r = e.path().strip_prefix(pack)?;
-            if rr_files.contains(&r.to_string_lossy().to_ascii_lowercase()) {
+            if rr_files.contains(&r.to_string_lossy().to_ascii_lowercase()) || r == Path::new(RR_RECORD) {
                 continue;
             }
             if r == Path::new("OptiScaler/plugins/dlssnr-amd.asi") {
@@ -1469,6 +1543,8 @@ mod tests {
         assert!(notes.iter().any(|n| n.contains("PolyForm Noncommercial")));
         let info = pack_info(&out).unwrap();
         assert_eq!(info.rr, Some(RrKind::Otterrr));
+        assert!(info.rr_licence.as_deref().unwrap().starts_with("PolyForm-Noncommercial-1.0.0"));
+        assert!(std::fs::read_to_string(out.join(RR_RECORD)).unwrap().contains("kind: otterrr\n"));
         assert!(info.nr);
         assert_eq!(info.dlssd_ok_for_openrr, vec!["310.9.1", "310.9.16"]);
         assert!(info.warnings.iter().all(|w| !w.contains("RR plugin")), "{:?}", info.warnings);
@@ -1494,6 +1570,49 @@ mod tests {
         let n = export_goverlay_to(&out, &ex, "t", std::slice::from_ref(&gov)).unwrap();
         assert!(n.iter().any(|x| x.starts_with("OtterRR is not in the export")), "{n:?}");
         assert!(walkdir::WalkDir::new(&ex).into_iter().flatten().all(|e| !e.file_name().to_string_lossy().to_lowercase().contains("otterrr")));
+        assert!(walkdir::WalkDir::new(&ex).into_iter().flatten().all(|e| e.file_name() != "RR-PLUGIN.txt"), "the RR record stays with the plugin");
+    }
+
+    /// The RR plugin's kind in a pack folder: kitbash's record decides; without one (packs from kitbash 0.2.0),
+    /// upstream OpenRR's licence files (`OpenRR_LICENSE`, `OpenRR_LICENSE.txt`, `OpenRR_COPYING` …) mark its
+    /// plugin, anything else is OpenRR-ASI. Each kind gets its own dlssd list and licence. No bsdtar needed.
+    #[test]
+    fn pack_info_reads_the_rr_kind_from_record_or_licence_names() {
+        let d = tempfile::tempdir().unwrap();
+        let pack = |name: &str, extra: &[(&str, &str)]| {
+            let p = d.path().join(name);
+            let mut files = vec![
+                ("OptiScaler.dll", "o"),
+                ("OptiScaler.ini", "[Plugins]\nLoadAsiPlugins=true\n"),
+                ("OptiScaler/plugins/openrr-amd.asi", "rr"),
+                ("openrr-amd/shaders/a.spv", "s"),
+            ];
+            files.extend_from_slice(extra);
+            for (f, c) in files {
+                std::fs::create_dir_all(p.join(f).parent().unwrap()).unwrap();
+                std::fs::write(p.join(f), c).unwrap();
+            }
+            pack_info(&p).unwrap()
+        };
+        for lic in ["OpenRR_LICENSE", "OpenRR_LICENSE.txt", "OpenRR_COPYING", "openrr_license.md"] {
+            let i = pack(lic, &[(&format!("OptiScaler/Licenses/{lic}"), "gpl")]);
+            assert_eq!(i.rr, Some(RrKind::Openrr), "{lic}");
+            assert_eq!(i.rr_licence.as_deref(), Some("GPL-3.0-or-later"));
+        }
+        for (name, lic) in [("asi-none", None), ("asi-own", Some("OptiScaler/Licenses/OpenRR-ASI_LICENSE"))] {
+            let extra: Vec<(&str, &str)> = lic.map(|l| (l, "polyform")).into_iter().collect();
+            let i = pack(name, &extra);
+            assert_eq!(i.rr, Some(RrKind::OpenrrAsi), "{name}");
+            assert!(i.rr_licence.as_deref().unwrap().starts_with("PolyForm-Noncommercial-1.0.0"));
+        }
+        // the record wins and carries the version; 0.2.0 reads 310.7.128 too
+        let rec = "kind: openrr\nversion: 0.2.0\n";
+        let i = pack("rec", &[(RR_RECORD, rec)]);
+        assert_eq!((i.rr, i.openrr.as_deref()), (Some(RrKind::Openrr), Some("0.2.0")));
+        assert_eq!(i.dlssd_ok_for_openrr, vec!["310.7.128", "310.9.0", "310.9.1", "310.9.16"]);
+        // a record for a plugin that is not there is ignored
+        let i = pack("stale", &[(RR_RECORD, "kind: otterrr\nversion: 2.0.1\n")]);
+        assert_eq!((i.rr, i.openrr.as_deref()), (Some(RrKind::OpenrrAsi), Some("unknown")));
     }
 
     #[test]
@@ -1559,6 +1678,22 @@ mod tests {
         assert!(notes.iter().any(|n| n.contains("GPL-3.0-or-later")));
         let info = pack_info(&out).unwrap();
         assert_eq!(info.rr, Some(RrKind::Openrr));
+        assert_eq!(info.openrr.as_deref(), Some("0.2.0"), "the version from kitbash's record (the stand-in has no version resource)");
+        assert_eq!(info.rr_licence.as_deref(), Some("GPL-3.0-or-later"));
+        assert!(info.dlssd_ok_for_openrr.contains(&"310.7.128".to_string()), "{:?}", info.dlssd_ok_for_openrr);
+        let rec = std::fs::read_to_string(out.join(RR_RECORD)).unwrap();
+        assert!(rec.contains("kind: openrr\n") && rec.contains("from: openrr-amd-asi-0.2.0.zip (sha256 "), "{rec}");
+        // a licence file named LICENSE.txt: assemble and pack-info still agree, also without the record
+        let mut txt = files.to_vec();
+        txt[3] = ("LICENSE.txt", "GPL-3.0-or-later");
+        let zip = zip_of(d.path(), "openrr-amd-asi-0.2.0b.zip", &txt).unwrap();
+        let out_txt = d.path().join("out-txt");
+        let n = assemble(&Parts { mochi: pkg.clone(), openrr: Some(zip), ..Default::default() }, &out_txt).unwrap();
+        assert!(n.iter().any(|n| n.starts_with("OpenRR (upstream plugin)")), "{n:?}");
+        assert!(out_txt.join("OptiScaler/Licenses/OpenRR_LICENSE.txt").is_file());
+        assert_eq!(pack_info(&out_txt).unwrap().rr, Some(RrKind::Openrr));
+        std::fs::remove_file(out_txt.join(RR_RECORD)).unwrap();
+        assert_eq!(pack_info(&out_txt).unwrap().rr, Some(RrKind::Openrr), "a kitbash 0.2.0 pack: OpenRR_LICENSE.txt");
         // a file that does not match the zip's own SHA256SUMS.txt is refused
         let mut bad = files.to_vec();
         bad[2] = ("openrr-amd/shaders/a.spv", "tampered");

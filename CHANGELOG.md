@@ -27,7 +27,11 @@ seen may still work; please report what doesn't as an issue on the project's Git
 - **`nvngx_dlssd.dll` versions per plugin.** OtterRR reads 310.9.1 or 310.9.16. OpenRR 0.2.0 also reads 310.7.128 and
   310.9.0. Versions are compared on their first three parts. `--dlssd` still takes only your own copy: kitbash never
   downloads NVIDIA files.
-- **`nr pack-info`** shows the NR plugin and the RR plugin with its kind and version. It warns about two RR plugins
+- **`nr assemble`** writes `OptiScaler/Licenses/RR-PLUGIN.txt` (kind, version, licence, project, source zip and its
+  SHA-256), so `nr pack-info` names the same plugin and the same `nvngx_dlssd.dll` versions as `nr assemble`
+  whatever the plugin's licence file is called. An upstream OpenRR zip without `SHA256SUMS.txt` gets a note.
+- **`nr fetch`** prints OtterRR's licence (PolyForm Noncommercial 1.0.0) under each OtterRR download.
+- **`nr pack-info`** shows the NR plugin and the RR plugin with its kind, version and licence. It warns about two RR plugins
   in one folder, an RR plugin renamed to `-loadlate`, a plugin without its data folder, and `LoadAsiPlugins` not
   `true`.
 - **`kitbash plugins GAME`** prints the same warnings for a game, including OpenRR-ASI leftovers (`openrr-amd/`,
@@ -71,7 +75,7 @@ seen may still work; please report what doesn't as an issue on the project's Git
   built-in list.
 - Release assets are picked so that checksum and signature side files (`*.zip.sha256`, `.asc`, `.sig`, …) are never
   the download, and a name that ends with the filter wins over one that only contains it.
-- `nr pack-info --json`: new fields `nr` (bool) and `rr` (`otterrr`, `openrr-asi`, `openrr` or null).
+- `nr pack-info --json`: new fields `nr` (bool), `rr` (`otterrr`, `openrr-asi`, `openrr` or null) and `rr_licence`.
   `dlssd_ok_for_openrr` now lists three-part versions (`310.9.1`, not `310.9.1.0`).
 - `nr export-goverlay` leaves the RR plugin out, whatever its kind, and says so in its notes and `EXPORT.txt`.
   GOverlay 2.1's DLSS-NR mode copies OptiScaler's folder into games but none of an RR plugin's data folder or ini,

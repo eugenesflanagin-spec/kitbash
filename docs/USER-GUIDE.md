@@ -1216,6 +1216,7 @@ kitbash nr fetch [--pre] [--keep DIR]
   dlssnr-amd-package 0.1.1-alpha-hotfix: /home/you/.cache/kitbash/downloads/DLSSNR-AMD-Vulkan-Linux-0.1.1-alpha-hotfix-x86_64.tar.gz
       kept as /home/you/kitbash-downloads/DLSSNR-AMD-Vulkan-Linux-0.1.1-alpha-hotfix-x86_64.tar.gz  (sha256 d68af89d679b77299e7554256717c7a66b256a7e439983c9b2631f5022764b13)
   otterrr-package 2.0.1: /home/you/.cache/kitbash/downloads/OtterRR-v2.0.1.zip
+      OtterRR is PolyForm Noncommercial 1.0.0: personal, noncommercial use only (see its LICENSE and NOTICE)
       kept as /home/you/kitbash-downloads/OtterRR-v2.0.1.zip  (sha256 d6981b1cbc07afd0d144e3160dc0e5ebbb1745365d89b4138c04888c672da6d7)
   openrr-plugin-package 0.2.0: /home/you/.cache/kitbash/downloads/openrr-amd-asi-0.2.0.zip
       kept as /home/you/kitbash-downloads/openrr-amd-asi-0.2.0.zip  (sha256 8200d60019a560749068e90230a35f9ab49ae70d53225650d22b57f46b7ce33d)
@@ -1226,7 +1227,9 @@ kitbash nr fetch [--pre] [--keep DIR]
 - `--pre` also takes prereleases (OtterRR publishes some builds as prereleases). `--keep DIR` also copies each file to
   DIR, which is useful because the download cache (`~/.cache/kitbash/downloads/`) can be cleaned.
 - You need only one RR zip per pack: OtterRR **or** OpenRR's plugin. `nr fetch` downloads both so you can choose.
-- **OtterRR:** personal, noncommercial use only.
+- **OtterRR:** personal, noncommercial use only. `nr fetch` prints that line under every OtterRR download. To stop
+  `nr fetch` downloading OtterRR at all, delete the `otterrr-package` entry from your `sources.json` (see 5.5); it
+  stays deleted.
 - **Errors:** `HTTP 403` (rate limit, wait an hour), or a checksum mismatch (try again).
 - **Exit status:** 1 when nothing at all was downloaded (`Error: nothing was downloaded`), so scripts can tell.
 
@@ -1246,7 +1249,7 @@ kitbash nr assemble --mochi PKG --out DIR [--rr ZIP] [--models DIR] [--dlssd FIL
 | `--out DIR` | New folder for the result. Must not exist. Required. |
 | `--rr ZIP` (also `--openrr ZIP`) | Add one RR plugin release zip: OtterRR (`OtterRR-v*.zip`), an older OpenRR-ASI build (`OpenRR-v*-OptiScaler.zip`) or upstream OpenRR's plugin (`openrr-amd-asi-*.zip`). kitbash tells them apart by their files. |
 | `--models DIR` | Your own model files (`CC_*.bin`). Only names the plugin knows are copied. |
-| `--dlssd FILE` | Your own `nvngx_dlssd.dll`, in a version the RR plugin reads (see the table below). Must be NVIDIA-signed and intact. It replaces the game's copy, which kitbash backs up. |
+| `--dlssd FILE` | Your own `nvngx_dlssd.dll`, in a version the RR plugin reads (see the table below). kitbash checks that the file's Authenticode digest matches its contents and that the signer's name contains "NVIDIA"; it does not check the certificate chain, so this catches a damaged or edited file, not a forged signature. It replaces the game's copy, which kitbash backs up. |
 | `--optiscaler FILE\|DIR` | Another OptiScaler v10 build instead of the one bundled with DLSSNR-AMD. |
 | `--lang ZIP` | DLSSNR-AMD's language pack (Chinese, Japanese, Korean menus). |
 | `--wilsjo2` | Plain NR processing instead of the RenoDX style (the default). |
@@ -1289,7 +1292,11 @@ It is now the active version. Install with: kitbash install GAME optiscaler-nr
   names a newer one (update kitbash, or use an older package). It copies `OptiScaler_SOURCE.txt` (where to get the
   source of the bundled OptiScaler) into `OptiScaler/Licenses/`.
 - **Upstream OpenRR's zip** has its own `SHA256SUMS.txt`. kitbash checks every file listed there before using it
-  (`- 432 files of the RR zip match its own SHA256SUMS.txt`).
+  (`- 432 files of the RR zip match its own SHA256SUMS.txt`). A zip without one gets a note that its files were not
+  checked. Files the list does not name are still copied: the list sits in the same zip, so it guards against damage,
+  not tampering.
+- **Which RR plugin:** kitbash writes what it put in the pack to `OptiScaler/Licenses/RR-PLUGIN.txt` (kind, version,
+  licence, project page, source zip and its SHA-256). `nr pack-info` reads it, so it always agrees with `nr assemble`.
 - **Safety:**
   - It refuses NVIDIA runtime files inside downloaded archives, and a zip with two RR plugins.
   - It leaves out OptiScaler's `Streamlined_fetcher_windows.bat` (it downloads NVIDIA files).
@@ -1305,6 +1312,7 @@ $ kitbash nr pack-info ~/packs/nr-otter
   OptiScaler   10.0.0.1
   NR plugin    dlssnr-amd.asi
   RR plugin    OtterRR 2.0.1
+  RR licence   PolyForm-Noncommercial-1.0.0 (personal, noncommercial use only)
   nvngx_dlssd  not in the pack: the game's own must be 310.9.1 or 310.9.16
   starts with  CC_SMALL_FP8
   [MISS] CC_SMALL_FP8                   no CC_SMALL_FP8.bin: add your own copy (nr assemble --models DIR); greyed out in game without it
@@ -1317,11 +1325,15 @@ $ kitbash nr pack-info ~/packs/nr-otter
 ```
 
 - **PACK** is `optiscaler-nr@VERSION`, a VERSION, or a folder. `--json` prints the same as JSON (fields `optiscaler`,
-  `nr`, `rr` = `otterrr`/`openrr-asi`/`openrr`, `openrr` = the RR plugin's version, `dlssd`, `dlssd_ok_for_openrr`,
+  `nr`, `rr` = `otterrr`/`openrr-asi`/`openrr`, `openrr` = the RR plugin's version, `rr_licence`, `dlssd`,
+  `dlssd_ok_for_openrr`,
   `start_model`, `networks`, `warnings`).
-- **What it shows:** the OptiScaler version, the NR plugin, the RR plugin (kind and version), the `nvngx_dlssd.dll`
+- **What it shows:** the OptiScaler version, the NR plugin, the RR plugin (kind, version and licence), the `nvngx_dlssd.dll`
   versions that plugin reads, and for every network the pack's `dlssnr-amd.ini` offers, whether its model file is
   there.
+- **Which RR plugin** comes from `OptiScaler/Licenses/RR-PLUGIN.txt`. A pack built by kitbash 0.2.0 has none; then
+  an `openrr-amd.asi` with OpenRR's licence files (`OptiScaler/Licenses/OpenRR_*`) is upstream OpenRR's, and one
+  without is OpenRR-ASI.
 - **Warnings** include two RR plugins in one pack, an RR plugin renamed to load late, a plugin without its data
   folder, a `nvngx_dlssd.dll` the plugin doesn't read, and `LoadAsiPlugins` not `true`.
 - Reads only.

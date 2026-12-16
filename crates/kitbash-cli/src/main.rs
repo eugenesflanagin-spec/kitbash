@@ -760,6 +760,9 @@ fn main() -> Result<()> {
                         Ok(f) => {
                             ok += 1;
                             println!("{} {}: {}", a.pack, a.version, f.display());
+                            if a.pack == updates::OTTERRR_PACK {
+                                println!("    OtterRR is PolyForm Noncommercial 1.0.0: personal, noncommercial use only (see its LICENSE and NOTICE)");
+                            }
                             if let Some(k) = &keep {
                                 let to = k.join(f.file_name().unwrap());
                                 std::fs::copy(&f, &to)?;
@@ -784,6 +787,9 @@ fn main() -> Result<()> {
                     println!("  NR plugin    {}", if i.nr { "dlssnr-amd.asi" } else { "not in the pack" });
                     let rr = i.rr.map(|k| format!("{} {}", k.label(), i.openrr.as_deref().unwrap_or("?")));
                     println!("  RR plugin    {}", rr.as_deref().unwrap_or("not in the pack"));
+                    if let Some(l) = &i.rr_licence {
+                        println!("  RR licence   {l}");
+                    }
                     match (&i.dlssd, i.rr.is_some()) {
                         (Some(d), true) => println!("  nvngx_dlssd  {d} (this RR plugin reads {})", i.dlssd_ok_for_openrr.join(" or ")),
                         (Some(d), false) => println!("  nvngx_dlssd  {d}"),
