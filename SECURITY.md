@@ -24,8 +24,8 @@ In scope: kitbash's own code in this repository (the `kitbash` command line, the
 - downloads that skip their size or SHA-256 check;
 - a way to make the window run something it shouldn't.
 
-Out of scope: the third-party programs kitbash works with (OptiScaler, DLSSNR-AMD, OpenRR-ASI, GOverlay, Wine/Proton,
-Mesa). Report those to their own projects. Mods that you import and run in your games are also out of scope: kitbash
+Out of scope: the third-party programs kitbash works with (OptiScaler, DLSSNR-AMD, OtterRR (formerly OpenRR-ASI),
+OpenRR, GOverlay, Wine/Proton, Mesa). Report those to their own projects. Mods that you import and run in your games are also out of scope: kitbash
 places them, but it can't vouch for what they do.
 
 ## Supported versions

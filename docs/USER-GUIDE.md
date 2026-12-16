@@ -1,12 +1,12 @@
 ---
 title: "kitbash user guide"
-subtitle: "A mod manager for Windows games on Linux (Proton, Heroic, Lutris). Version 0.2.0: the complete working reference"
-date: "2026-12-03"
+subtitle: "A mod manager for Windows games on Linux (Proton, Heroic, Lutris). Version 0.3.0: the complete working reference"
+date: "2026-12-16"
 ---
 
 # How to read this guide
 
-**In plain words:** this is the complete reference for kitbash 0.2.0. Every chapter starts with a short "In plain
+**In plain words:** this is the complete reference for kitbash 0.3.0. Every chapter starts with a short "In plain
 words" paragraph. Then come the technical details, the options, and when you would use the feature. You don't need
 to read it front to back: chapter 3 (Quick start) gets you going, chapter 5 lists every command, and chapter 7 helps
 when something goes wrong.
@@ -53,7 +53,9 @@ graphics cards.
 - **AMD and Intel files arrive only inside OptiScaler's archive.** OptiScaler's official release archive, which kitbash downloads only when you ask it to, includes AMD FidelityFX and Intel XeSS DLLs under their own licences; kitbash itself ships none of them. The archive also carries Microsoft DirectX
   runtime files and community helper DLLs (such as fakenvapi), under their own licences.
 - **It downloads nothing from NVIDIA.** DLSS files (`nvngx_dlss.dll`, `nvngx_dlssd.dll`, `nvngx_dlssg.dll`) are files
-  you already have, for example from a game you own. You import them yourself (`kitbash dlss import`).
+  you already have, for example from a game you own. You import them yourself (`kitbash dlss import`). OptiScaler v10
+  nightlies ship a Windows script, `Streamlined_fetcher_windows.bat`, that downloads NVIDIA's Streamline DLLs: kitbash
+  leaves it out of the packs it builds and fetches.
 - **It never makes or downloads model files.** The neural rendering plugin needs model files (`CC_*.bin`, the
   network's weights). kitbash only copies model files you already have from a folder you name ("bring your own
   models"). **You are responsible for having the right to use them.** This guide does not explain how to obtain them.
@@ -71,19 +73,23 @@ graphics cards.
 - **Trademarks:** DLSS and NVIDIA are trademarks of NVIDIA Corporation. AMD, Radeon, RDNA (Radeon DNA, AMD's graphics
   architecture), FidelityFX and FSR (FidelityFX Super Resolution) are trademarks of Advanced Micro Devices, Inc.
   Steam and Proton are trademarks of Valve Corporation. kitbash is an independent project. It is not affiliated with
-  or endorsed by NVIDIA, AMD, Valve, the OptiScaler project, GOverlay, DLSSNR-AMD or OpenRR.
+  or endorsed by NVIDIA, AMD, Valve, the OptiScaler project, GOverlay, DLSSNR-AMD, OtterRR or OpenRR.
 - **Your files:** whatever NVIDIA, AMD or model files you put into kitbash's store are yours to license. kitbash
   only stores and places them on your own PC.
 
-## 1.4 The OpenRR-ASI noncommercial note
+## 1.4 The OtterRR noncommercial note
 
-OpenRR-ASI (the Ray Reconstruction plugin by TheAutomatic) is **not** open source. Its own code, tools and release
-files are under the **PolyForm Noncommercial License 1.0.0**. You may use it for free for **personal,
-noncommercial** use. Selling it, paid redistribution, paid bundles and paid setup services are forbidden.
+OtterRR (the Ray Reconstruction plugin by TheAutomatic, called OpenRR-ASI until December 2026) is **not** open
+source. Its own code, tools, parameter packages and release files are under the **PolyForm Noncommercial License
+1.0.0**. You may use it for free for **personal, noncommercial** use. Selling it, paid redistribution, paid bundles
+and paid setup services are forbidden. The older OpenRR-ASI builds are under the same licence.
 
-- `kitbash nr fetch` downloads OpenRR-ASI's official release onto your PC only.
+- `kitbash nr fetch` downloads OtterRR's official release onto your PC only.
 - kitbash never bundles it or passes it on.
 - The required notices are in chapter 10.
+
+Upstream OpenRR's own plugin (by OpenNeuralRendering) is a different licence: GPL-3.0-or-later from 0.1.8 (MIT up
+to 0.1.7). It is open source.
 
 # 2. Installing kitbash
 
@@ -144,7 +150,7 @@ To build only the command line (no GUI libraries needed): `cargo build --release
 
 ```text
 $ kitbash --version
-kitbash 0.2.0
+kitbash 0.3.0
 [exit 0]
 ```
 
@@ -846,17 +852,18 @@ kitbash updates [--fetch PACK [--allow-unverified]]
 
 ```text
 $ kitbash updates
-could not check optiscaler (github): https://api.github.com/repos/optiscaler/OptiScaler/releases?per_page=10: HTTP 403
-could not check openrr-asi-package (github): https://api.github.com/repos/TheAutomatic/OpenRR-ASI/releases?per_page=10: HTTP 403
-could not check optiscaler-nightly-package (github): https://api.github.com/repos/optiscaler/OptiScaler-nightly/releases?per_page=10: HTTP 403
-dlssnr-amd-package GitLab mochizuki0323/DLSSNR-AMD 0.1.0-hotfix                         newer, available
+optiscaler                 GitHub optiscaler/OptiScaler         0.9.5              newer, available
+dlssnr-amd-package         GitLab mochizuki0323/DLSSNR-AMD      0.1.1-alpha-hotfix newer, available
+otterrr-package            GitHub TheAutomatic/OtterRR          2.0.1              newer, available
+openrr-plugin-package      GitHub OpenNeuralRendering/OpenRR    0.2.0              newer, available
+optiscaler-nightly-package GitHub optiscaler/OptiScaler-nightly nightly-20261216   newer, available
 [exit 0]
 ```
 
-This capture shows two things:
+This capture was taken on 2026-12-16 on a fresh setup with no packs yet.
 
-- **A rate-limited result.** GitHub had refused further anonymous checks for the hour (`HTTP 403`), so only the GitLab
-  source answered.
+- **When GitHub rate-limits you,** a line such as `could not check otterrr-package (github): … HTTP 403` takes the
+  place of that source's line. GitHub allows about 60 anonymous checks an hour.
 - **The status words** at the end of each line:
   - `active`: the release is the version in use;
   - `newer, available`: newer than the active version (or no version is active) and not downloaded yet;
@@ -867,8 +874,9 @@ This capture shows two things:
 **The update rule:** a release counts as an update only when its version is newer than the active one.
 
 - Versions are compared part by part, splitting at `.`, `-`, `_`, `+` and between digits and letters.
-- Number parts compare as numbers, so `0.10.0` is newer than `0.9.5`, `nightly-20261203` is newer than
-  `nightly-20261127`, and `0.1.7.1plus6` is newer than `0.1.7.1plus3`.
+- Number parts compare as numbers, so `0.10.0` is newer than `0.9.5`, `nightly-20261216` is newer than
+  `nightly-20261127`, `0.1.7.1plus6` is newer than `0.1.7.1plus3`, and `0.1.1-alpha-hotfix` is newer than
+  `0.1.1-alpha`.
 - `--fetch PACK` takes the newest of the newer releases.
 
 **How downloads work:**
@@ -888,8 +896,13 @@ This capture shows two things:
   - `kitbash nr fetch` never downloads unchecked files.
 
 - **Sources:** GOverlay's downloaded OptiScaler builds (when GOverlay is installed), the official OptiScaler release,
-  and the three NR pack inputs used by `kitbash nr fetch`. The `-package` sources are download-only and are never
-  imported as packs.
+  and the four NR pack inputs used by `kitbash nr fetch` (DLSSNR-AMD, OtterRR, OpenRR's plugin, OptiScaler nightlies).
+  The `-package` sources are download-only and are never imported as packs.
+- **Which file:** the release file whose name contains the source's filter. Checksum and signature side files
+  (`*.sha256`, `.asc`, `.sig` …) are never picked, and a name that ends with the filter wins.
+- **An OptiScaler release with the v10 layout** imports the same way as 0.9.x. kitbash drops the installer notes and
+  scripts at the top (`!! EXTRACT ALL FILES TO GAME FOLDER !!`, `setup_linux.sh`, `setup_windows.bat`) and
+  `OptiScaler/Streamlined_fetcher_windows.bat`.
 - **Changes on disk:** `--fetch` downloads to `~/.cache/kitbash/downloads/`, then imports a new store version.
 - **Undo:** `kitbash pack activate ID OLDVERSION`, then `kitbash sync`.
 - **Errors:**
@@ -899,7 +912,9 @@ This capture shows two things:
   - `no newer release for PACK than the active version`: nothing to fetch (or the check failed, as shown above).
   - `the source publishes no SHA-256…`: see "No published SHA-256" above.
   - `only https:// downloads are allowed`: a source in your `sources.json` points at a plain-http address.
-- **Your own sources:** in `~/.config/kitbash/sources.json` (see 8.4).
+- **Your own sources:** in `~/.config/kitbash/sources.json` (see 8.4). A file written by kitbash 0.2.0 is brought up
+  to date when it is read: `openrr-asi-package` becomes `otterrr-package`, and new download-only sources are added.
+  Sources you added yourself stay as they are.
 
 ## 5.6 Setup checklist
 
@@ -964,6 +979,10 @@ $ kitbash optiscaler ini steam:9999990
 ```
 
 - Without `--all`, `ini` shows only settings that are not `auto` (the ones you changed).
+- **OptiScaler v10 settings** that matter for plugins: `Plugins.LoadAsiPlugins=true` (load the `.asi` plugins),
+  `Plugins.Path` (auto = `OptiScaler\plugins\`) and `Plugins.LateAsiPluginsDelay` (seconds before `-loadlate`
+  plugins load; RR plugins must never load late). v10 also adds a `[FlipMeter]` section for its frame generation
+  output. The GOverlay tab's ini editor explains each of them.
 - `set` takes any number of `Section.Key=value` pairs. Only those lines change; comments and order stay.
 - **Undo:** set the value back (usually `auto`).
 - **Error:** `… has no OptiScaler.ini`: OptiScaler is not in that game.
@@ -991,6 +1010,26 @@ Demo Game: [Plugins] LoadAsiPlugins=true
 
 `--load-on` sets `[Plugins] LoadAsiPlugins=true` in the game's `OptiScaler.ini`. To undo it, use
 `kitbash optiscaler set GAME Plugins.LoadAsiPlugins=false`.
+
+**Warnings.** kitbash also points out RR plugin problems it can see. Here a game was moved to OtterRR by hand and the
+old OpenRR-ASI files were left behind:
+
+```text
+$ kitbash plugins "Demo Game"
+Demo Game: [Plugins] LoadAsiPlugins=true
+  OtterRR.asi  (/home/you/Games/DemoGame/OptiScaler/plugins/OtterRR.asi)
+  dlssnr-amd.asi  (/home/you/Games/DemoGame/OptiScaler/plugins/dlssnr-amd.asi)
+  openrr-amd.asi  (/home/you/Games/DemoGame/OptiScaler/plugins/openrr-amd.asi)
+  warning: more than one RR plugin (OtterRR.asi, openrr-amd.asi): only one may load. Moving to OtterRR, remove openrr-amd.asi, the openrr-amd/ folder and openrr-ngx-host.dll (OtterRR's README)
+  warning: OtterRR is here with OpenRR-ASI leftovers (openrr-amd/ or openrr-ngx-host.dll): OtterRR's README says to delete them
+[exit 0]
+```
+
+- **More than one RR plugin:** only one may load. Delete the one you don't want (moving to OtterRR: delete
+  `openrr-amd.asi`, the `openrr-amd/` folder and `openrr-ngx-host.dll`, as OtterRR's README says).
+- **An RR plugin named `…-loadlate.asi`:** OptiScaler loads such plugins only after `LateAsiPluginsDelay` seconds,
+  too late for an RR plugin. Rename it without `-loadlate`.
+- **`LoadAsiPlugins` not `true` while plugins are there:** OptiScaler loads none of them. Use `--load-on`.
 
 ## 5.8 DLSS versions
 
@@ -1103,13 +1142,26 @@ settings, MangoHud config and global `OptiScaler.ini` is done in the window's GO
 
 ## 5.11 OptiScaler + NR/RR pack (AMD RDNA4 under Proton)
 
-**In plain words:** two community plugins add new features to OptiScaler on AMD Radeon RX 9000 cards:
+**In plain words:** community plugins add new features to OptiScaler on AMD Radeon RX 9000 cards:
 
 - **DLSSNR-AMD** by mochizuki0323 (MIT): neural rendering (NR) as Vulkan compute.
-- **OpenRR-ASI** by TheAutomatic (PolyForm Noncommercial): Ray Reconstruction (RR).
+- A **Ray Reconstruction (RR)** plugin, one per pack:
+  - **OtterRR** by TheAutomatic (PolyForm Noncommercial; it was called OpenRR-ASI until December 2026);
+  - an older **OpenRR-ASI** build (same author and licence);
+  - or upstream **OpenRR**'s own plugin by OpenNeuralRendering (GPL-3.0-or-later).
 
 These commands check your PC, download their official releases, build one store pack from them, and export it for
-GOverlay. **Model files are yours to bring** (see 1.2).
+GOverlay. **Model files and `nvngx_dlssd.dll` are yours to bring** (see 1.2).
+
+kitbash 0.3.0 was checked against the releases current on 2026-12-16:
+
+| Project | Release | File kitbash fetches |
+|---|---|---|
+| DLSSNR-AMD | 0.1.1-alpha-hotfix (2026-12-07) | `DLSSNR-AMD-Vulkan-Linux-0.1.1-alpha-hotfix-x86_64.tar.gz` |
+| OtterRR | 2.0.1 (2026-12-14) | `OtterRR-v2.0.1.zip` |
+| OpenRR (plugin) | 0.2.0 (2026-12-09) | `openrr-amd-asi-0.2.0.zip` |
+| OptiScaler nightly | 10.0.0-pre1, nightly-20261216 | `OptiScaler_v10.0.0-pre1_20261216_dc0e2a1f.7z` |
+| OptiScaler stable | 0.9.5 (2026-11-16) | (through `updates`, not `nr fetch`) |
 
 ### kitbash nr system
 
@@ -1126,6 +1178,10 @@ $ kitbash nr system
 [ ok ] bsdtar (unpacks .tar.gz/.zip/.7z for `nr assemble`) /usr/bin/bsdtar
 ```
 
+This capture is from kitbash 0.2.0. In 0.3.0 the Mesa lines read `Mesa >= 26.2 (Vulkan NR)`,
+`Mesa >= 26.2.8 (OtterRR under Proton, per its README)` and `Mesa >= 26.3 (OpenRR-ASI 0.1.x and upstream OpenRR under
+Proton)`; the rest is unchanged.
+
 - **What it checks:** RADV (Mesa's Vulkan driver for AMD cards), the Mesa version, three Vulkan extensions, an RDNA4
   card, GE-Proton (a community Proton build) and `bsdtar`.
 - `MISS` lines tell you what to add. Reads only (it runs `vulkaninfo`).
@@ -1136,20 +1192,28 @@ $ kitbash nr system
 kitbash nr fetch [--pre] [--keep DIR]
 ```
 
-- **What it downloads:** the newest official DLSSNR-AMD Linux package (GitLab), OpenRR-ASI release zip (GitHub) and
-  OptiScaler v10 nightly (GitHub).
-- **Checks:** each file against the SHA-256 the host publishes.
-- **Output:** a line `PACKAGE VERSION: PATH` per file, for example (GitHub was rate-limited at the time):
+- **What it downloads:** the newest official DLSSNR-AMD Linux package (GitLab), OtterRR release zip and upstream
+  OpenRR's plugin zip (GitHub), and the OptiScaler v10 nightly (GitHub).
+- **Checks:** each file against the SHA-256 the host publishes. The `.sha256` files OtterRR publishes next to its zip
+  are never the download.
+- **Output:** a line `PACKAGE VERSION: PATH` per file:
 
   ```text
-  $ kitbash nr fetch
-  could not check openrr-asi-package (github): https://api.github.com/repos/TheAutomatic/OpenRR-ASI/releases?per_page=10: HTTP 403
-  could not check optiscaler-nightly-package (github): https://api.github.com/repos/optiscaler/OptiScaler-nightly/releases?per_page=10: HTTP 403
-  dlssnr-amd-package 0.1.0-hotfix: /home/you/.cache/kitbash/downloads/DLSSNR-AMD-Vulkan-Linux-0.1.0-hotfix-x86_64.tar.gz
+  $ kitbash nr fetch --keep ~/kitbash-downloads
+  dlssnr-amd-package 0.1.1-alpha-hotfix: /home/you/.cache/kitbash/downloads/DLSSNR-AMD-Vulkan-Linux-0.1.1-alpha-hotfix-x86_64.tar.gz
+      kept as /home/you/kitbash-downloads/DLSSNR-AMD-Vulkan-Linux-0.1.1-alpha-hotfix-x86_64.tar.gz  (sha256 d68af89d679b77299e7554256717c7a66b256a7e439983c9b2631f5022764b13)
+  otterrr-package 2.0.1: /home/you/.cache/kitbash/downloads/OtterRR-v2.0.1.zip
+      kept as /home/you/kitbash-downloads/OtterRR-v2.0.1.zip  (sha256 d6981b1cbc07afd0d144e3160dc0e5ebbb1745365d89b4138c04888c672da6d7)
+  openrr-plugin-package 0.2.0: /home/you/.cache/kitbash/downloads/openrr-amd-asi-0.2.0.zip
+      kept as /home/you/kitbash-downloads/openrr-amd-asi-0.2.0.zip  (sha256 8200d60019a560749068e90230a35f9ab49ae70d53225650d22b57f46b7ce33d)
+  optiscaler-nightly-package nightly-20261216: /home/you/.cache/kitbash/downloads/OptiScaler_v10.0.0-pre1_20261216_dc0e2a1f.7z
+      kept as /home/you/kitbash-downloads/OptiScaler_v10.0.0-pre1_20261216_dc0e2a1f.7z  (sha256 079cad5be7b0c66ad2125cb85c4a84ad7e85c7615cfb07637cfa0b2aa1628938)
+  [exit 0]
   ```
-- `--pre` also takes prereleases. `--keep DIR` also copies each file to DIR, which is useful because the download cache
-  (`~/.cache/kitbash/downloads/`) can be cleaned.
-- **OpenRR-ASI:** personal, noncommercial use only.
+- `--pre` also takes prereleases (OtterRR publishes some builds as prereleases). `--keep DIR` also copies each file to
+  DIR, which is useful because the download cache (`~/.cache/kitbash/downloads/`) can be cleaned.
+- You need only one RR zip per pack: OtterRR **or** OpenRR's plugin. `nr fetch` downloads both so you can choose.
+- **OtterRR:** personal, noncommercial use only.
 - **Errors:** `HTTP 403` (rate limit, wait an hour), or a checksum mismatch (try again).
 - **Exit status:** 1 when nothing at all was downloaded (`Error: nothing was downloaded`), so scripts can tell.
 
@@ -1159,60 +1223,115 @@ kitbash nr fetch [--pre] [--keep DIR]
 `optiscaler-nr`.
 
 ```text
-kitbash nr assemble --mochi PKG --out DIR [--openrr ZIP] [--models DIR] [--dlssd FILE] [--optiscaler FILE|DIR]
+kitbash nr assemble --mochi PKG --out DIR [--rr ZIP] [--models DIR] [--dlssd FILE] [--optiscaler FILE|DIR]
                     [--lang ZIP] [--wilsjo2] [--import-as VERSION [--activate]]
 ```
 
 | Option | Meaning |
 |---|---|
-| `--mochi PKG` | DLSSNR-AMD's Linux release (`.tar.gz` or unpacked folder). Required. |
+| `--mochi PKG` | DLSSNR-AMD's Linux release (`.tar.gz` or unpacked folder; 0.0.9, 0.1.0 and 0.1.1 layouts). Required. |
 | `--out DIR` | New folder for the result. Must not exist. Required. |
-| `--openrr ZIP` | Add OpenRR-ASI's release zip. |
+| `--rr ZIP` (also `--openrr ZIP`) | Add one RR plugin release zip: OtterRR (`OtterRR-v*.zip`), an older OpenRR-ASI build (`OpenRR-v*-OptiScaler.zip`) or upstream OpenRR's plugin (`openrr-amd-asi-*.zip`). kitbash tells them apart by their files. |
 | `--models DIR` | Your own model files (`CC_*.bin`). Only names the plugin knows are copied. |
-| `--dlssd FILE` | Your own `nvngx_dlssd.dll` (310.9.1, or also 310.9.16 for OpenRR-ASI plus5 and newer). Must be NVIDIA-signed and intact. It replaces the game's copy, which kitbash backs up. |
+| `--dlssd FILE` | Your own `nvngx_dlssd.dll`, in a version the RR plugin reads (see the table below). Must be NVIDIA-signed and intact. It replaces the game's copy, which kitbash backs up. |
 | `--optiscaler FILE\|DIR` | Another OptiScaler v10 build instead of the one bundled with DLSSNR-AMD. |
 | `--lang ZIP` | DLSSNR-AMD's language pack (Chinese, Japanese, Korean menus). |
 | `--wilsjo2` | Plain NR processing instead of the RenoDX style (the default). |
 | `--import-as VERSION` | Also import the result as `optiscaler-nr@VERSION`. The active version stays as it was… |
 | `--activate` | …unless you add this. |
 
-- **Output:** one `- note` line per finding (int4 levels copied, models included or missing, OpenRR version), then
-  `Assembled in DIR`, and with `--import-as`, `Imported optiscaler-nr@VERSION (N files).`
-- **Safety:** it refuses NVIDIA runtime files inside downloaded archives, names unknown folders in the package, and
-  never runs anything from the archives.
+**Where each RR plugin's files go**, and which `nvngx_dlssd.dll` versions it reads (the first three parts of the
+version count):
+
+| RR plugin | In the game folder | dlssd versions |
+|---|---|---|
+| OtterRR | `OptiScaler/plugins/OtterRR.asi`, `OtterRR/`, `OtterRR.ini` | 310.9.1, 310.9.16 |
+| OpenRR-ASI before 0.1.7.1plus5 | `OptiScaler/plugins/openrr-amd.asi`, `openrr-amd/`, `openrr-amd.ini` | 310.9.1 |
+| OpenRR-ASI 0.1.7.1plus5 to 0.1.8plus2 | same | 310.9.1, 310.9.16 |
+| upstream OpenRR 0.1.8 | same; its `plugins/` folder goes to `OptiScaler/plugins/`, its `LICENSE` and notices to `OptiScaler/Licenses/OpenRR_*` | 310.9.1, 310.9.16 |
+| upstream OpenRR 0.2.0 | same | 310.7.128, 310.9.0, 310.9.1, 310.9.16 |
+
+A real run with DLSSNR-AMD 0.1.1 and OtterRR 2.0.1, no models yet:
+
+```text
+$ kitbash nr assemble --mochi ~/kitbash-downloads/DLSSNR-AMD-Vulkan-Linux-0.1.1-alpha-hotfix-x86_64.tar.gz \
+      --rr ~/kitbash-downloads/OtterRR-v2.0.1.zip --out ~/packs/nr-otter --import-as nr-otter
+- DLSSNR-AMD package layout 1 (compat.json)
+- left out of the pack: Streamlined_fetcher_windows.bat (downloads NVIDIA's Streamline DLLs; kitbash never fetches NVIDIA files)
+- int4 levels: CC_SILVER_AARDWOLD_OPTIMIZED-balanced, CC_SILVER_AARDWOLD_OPTIMIZED-performance, CC_SILVER_AARDWOLD_OPTIMIZED-ultra, CC_SMALL_FP8_OPTIMIZED-ultra, int4
+- Mochi's package has no top-level LICENSE; the MIT notice is in its source archive
+- vulkan-1.dll (Mochi's forwarder to winevulkan) is in the pack; if the game ships its own vulkan-1.dll, kitbash backs it up and restores it on uninstall
+- no NR models in the pack: add your own model files with --models DIR, or NR stays greyed out in NR Control (RR still works)
+- OtterRR 2.0.1: Ray Reconstruction when the game asks for DLSS RR and has nvngx_dlssd.dll 310.9.1 or 310.9.16 (your own copy; kitbash never ships it)
+- OtterRR is PolyForm Noncommercial 1.0.0: personal, noncommercial use only; its required notices are in OtterRR/OtterRR_NOTICE.txt
+Assembled in /home/you/packs/nr-otter
+Imported optiscaler-nr@nr-otter (1637 files).
+It is now the active version. Install with: kitbash install GAME optiscaler-nr
+[exit 0]
+```
+
+- **Output:** one `- note` line per finding, then `Assembled in DIR`, and with `--import-as`,
+  `Imported optiscaler-nr@VERSION (N files).`
+- **DLSSNR-AMD 0.1.1** carries a `compat.json` that names its layout. kitbash knows layout 1 and refuses a package that
+  names a newer one (update kitbash, or use an older package). It copies `OptiScaler_SOURCE.txt` (where to get the
+  source of the bundled OptiScaler) into `OptiScaler/Licenses/`.
+- **Upstream OpenRR's zip** has its own `SHA256SUMS.txt`. kitbash checks every file listed there before using it
+  (`- 432 files of the RR zip match its own SHA256SUMS.txt`).
+- **Safety:**
+  - It refuses NVIDIA runtime files inside downloaded archives, and a zip with two RR plugins.
+  - It leaves out OptiScaler's `Streamlined_fetcher_windows.bat` (it downloads NVIDIA files).
+  - It names unknown folders in the package, and never runs anything from the archives.
 - **Changes on disk:** DIR, and with `--import-as`, the store.
 - **Undo:** delete DIR; `kitbash pack remove optiscaler-nr VERSION`.
 
 ### kitbash nr pack-info
 
 ```text
-$ kitbash nr pack-info /home/you/packs/nr-demo
-/home/you/packs/nr-demo  (/home/you/packs/nr-demo)
-  OptiScaler   present (no version resource)
-  OpenRR       not in the pack
+$ kitbash nr pack-info ~/packs/nr-otter
+/home/you/packs/nr-otter  (/home/you/packs/nr-otter)
+  OptiScaler   10.0.0.1
+  NR plugin    dlssnr-amd.asi
+  RR plugin    OtterRR 2.0.1
+  nvngx_dlssd  not in the pack: the game's own must be 310.9.1 or 310.9.16
   starts with  CC_SMALL_FP8
-  [ ok ] CC_SMALL_FP8                   ready
+  [MISS] CC_SMALL_FP8                   no CC_SMALL_FP8.bin: add your own copy (nr assemble --models DIR); greyed out in game without it
+  [MISS] CC_SMALL_FP8_OPTIMIZED         no CC_SMALL_FP8_OPTIMIZED.bin: add your own copy (nr assemble --models DIR); greyed out in game without it; no CC_SMALL_FP8_OPTIMIZED_INT4.bin: its int4 levels fall back to a slower one
   [MISS] CC_SILVER_AARDWOLD             no CC_SILVER_AARDWOLD.bin: add your own copy (nr assemble --models DIR); greyed out in game without it
-  warning: greyed out in game (no weights): CC_SILVER_AARDWOLD
+  [MISS] CC_SILVER_AARDWOLD_OPTIMIZED   no CC_SILVER_AARDWOLD_OPTIMIZED.bin: add your own copy (nr assemble --models DIR); greyed out in game without it; no CC_SILVER_AARDWOLD_OPTIMIZED_INT4.bin: its int4 levels fall back to a slower one
+  warning: dlssnr-amd.ini starts with CC_SMALL_FP8, which can't run: no CC_SMALL_FP8.bin: add your own copy (nr assemble --models DIR); greyed out in game without it
+  warning: greyed out in game (no weights): CC_SMALL_FP8, CC_SMALL_FP8_OPTIMIZED, CC_SILVER_AARDWOLD, CC_SILVER_AARDWOLD_OPTIMIZED
+[exit 0]
 ```
 
-- **PACK** is `optiscaler-nr@VERSION`, a VERSION, or a folder. `--json` prints the same as JSON.
-- **What it shows:** the OptiScaler, OpenRR and `nvngx_dlssd.dll` versions, and for every network the pack's
-  `dlssnr-amd.ini` offers, whether its model file is there.
+- **PACK** is `optiscaler-nr@VERSION`, a VERSION, or a folder. `--json` prints the same as JSON (fields `optiscaler`,
+  `nr`, `rr` = `otterrr`/`openrr-asi`/`openrr`, `openrr` = the RR plugin's version, `dlssd`, `dlssd_ok_for_openrr`,
+  `start_model`, `networks`, `warnings`).
+- **What it shows:** the OptiScaler version, the NR plugin, the RR plugin (kind and version), the `nvngx_dlssd.dll`
+  versions that plugin reads, and for every network the pack's `dlssnr-amd.ini` offers, whether its model file is
+  there.
+- **Warnings** include two RR plugins in one pack, an RR plugin renamed to load late, a plugin without its data
+  folder, a `nvngx_dlssd.dll` the plugin doesn't read, and `LoadAsiPlugins` not `true`.
 - Reads only.
 
 ### kitbash nr export-goverlay
 
 ```text
-$ kitbash nr export-goverlay /home/you/packs/nr-demo /home/you/goverlay-export
-- the pack's dlssnr-amd.ini is in ini/dlssnr-amd-optiscaler.ini; GOverlay's global dlssnr-amd.ini (with your tuning) is not touched
-- 5 files; NVIDIA DLLs, fakenvapi and goverlay.vars are not part of the export (GOverlay's own stay)
-- warning: greyed out in game (no weights): CC_SILVER_AARDWOLD
+$ kitbash nr export-goverlay ~/packs/nr-otter ~/goverlay-export
+- the pack's dlssnr-amd.ini is in ini/dlssnr-amd-optiscaler-renodx.ini; GOverlay's global dlssnr-amd.ini (with your tuning) is not touched
+- OtterRR is not in the export: GOverlay's DLSS-NR mode (2.1) deploys no RR plugin data (OtterRR/, OtterRR.ini); install the pack with kitbash instead, or add the plugin by hand as its README says
+- 1136 files; NVIDIA DLLs, fakenvapi and goverlay.vars are not part of the export (GOverlay's own stay)
+- warning: dlssnr-amd.ini starts with CC_SMALL_FP8, which can't run: no CC_SMALL_FP8.bin: add your own copy (nr assemble --models DIR); greyed out in game without it
+- warning: greyed out in game (no weights): CC_SMALL_FP8, CC_SMALL_FP8_OPTIMIZED, CC_SILVER_AARDWOLD, CC_SILVER_AARDWOLD_OPTIMIZED
 Exported to /home/you/goverlay-export. Read /home/you/goverlay-export/EXPORT.txt for the manual copy steps.
+[exit 0]
 ```
 
 - **What it writes:** `dlss-nr-rdna4/`, `dlss-nr-models/` and `EXPORT.txt` (the copy steps plus the SHA-256 of every
   file), in the layout GOverlay's DLSS-NR mode reads.
+- **No RR plugin:** GOverlay 2.1's DLSS-NR mode copies OptiScaler's folder into games, but none of an RR plugin's data
+  folder or ini. A plugin without its data can't load its kernels, so kitbash leaves the RR plugin out of the export
+  (kitbash 0.2.0 still exported OpenRR-ASI's plugin and an `openrr-shared/` folder that nothing in GOverlay reads). For
+  RR, install the pack with kitbash (`kitbash install GAME optiscaler-nr`).
 - **Safety:** it refuses any target inside `~/.local/share/goverlay`, even through `..` or links, and never includes
   NVIDIA files.
 - **Undo:** delete the export folder.
@@ -1308,26 +1427,32 @@ have from another game you own.
 
 ## 6.3 Building the NR/RR pack and exporting it for GOverlay
 
-**When you'd use it:** you have an RDNA4 card and want the DLSSNR-AMD and OpenRR-ASI plugins, either installed by
-kitbash or deployed by GOverlay.
+**When you'd use it:** you have an RDNA4 card and want the DLSSNR-AMD plugin and an RR plugin (OtterRR in this
+example), either installed by kitbash or (NR only) deployed by GOverlay.
 
 1. `kitbash nr system`. Fix any `MISS` line first.
-2. `kitbash nr fetch --keep ~/kitbash-downloads` (noncommercial use only for OpenRR-ASI).
+2. `kitbash nr fetch --keep ~/kitbash-downloads` (noncommercial use only for OtterRR).
 3. Have your own model files ready in a folder, for example `~/my-models`.
 4. Build the pack:
 
    ```sh
    kitbash nr assemble --mochi ~/kitbash-downloads/DLSSNR-AMD-Vulkan-Linux-VERSION-x86_64.tar.gz \
-      --openrr ~/kitbash-downloads/OpenRR-vVERSION-OptiScaler.zip --models ~/my-models \
+      --rr ~/kitbash-downloads/OtterRR-vVERSION.zip --models ~/my-models \
       --out ~/kitbash-packs/nr-1 --import-as nr-1 --activate
    ```
 
-5. `kitbash nr pack-info optiscaler-nr@nr-1`. Every network you want should say `ok`.
+5. `kitbash nr pack-info optiscaler-nr@nr-1`. Every network you want should say `ok`, and the `nvngx_dlssd` line
+   tells you which `nvngx_dlssd.dll` versions the RR plugin reads. The game's own copy must be one of them; if it
+   isn't, rebuild with `--dlssd` and your own copy.
 6. Then either:
    - **kitbash installs it:** `kitbash install GAME optiscaler-nr`. In-game, press the plugin's menu key (End).
-   - **GOverlay deploys it:** `kitbash nr export-goverlay nr-1 ~/goverlay-export`, then follow `EXPORT.txt` with
-     GOverlay closed.
-7. **Undo:**
+     `kitbash plugins GAME` then lists both plugins and warns about leftovers.
+   - **GOverlay deploys it (NR only):** `kitbash nr export-goverlay nr-1 ~/goverlay-export`, then follow `EXPORT.txt`
+     with GOverlay closed. The RR plugin is not part of the export (see 5.11).
+7. **Moving a game from OpenRR-ASI to OtterRR:** build a new pack with the OtterRR zip, `kitbash pack activate
+   optiscaler-nr NEWVERSION`, then `kitbash sync`. Sync removes the old pack's files (`openrr-amd.asi`, `openrr-amd/`,
+   `openrr-amd.ini`) and puts OtterRR's in. Delete an `openrr-ngx-host.dll` you placed by hand yourself.
+8. **Undo:**
    - kitbash install: `kitbash uninstall GAME`.
    - GOverlay route: put back the `.bak` folders that `EXPORT.txt` tells you to make.
 
@@ -1386,6 +1511,10 @@ in 7.3 for a bug report.
 | OptiScaler's menu doesn't appear | It didn't load under this name | Turn on `Log.LogToFile`, check `optiscaler log`, reinstall with another `--as`. |
 | OptiScaler loads but no upscaler works | The game's upscaler is off | Turn on DLSS, FSR or XeSS in the game's own settings. |
 | NR networks greyed out in game | Model files missing from the pack | `kitbash nr pack-info`; rebuild with `--models`. |
+| No RR in game; `OtterRR.log` says `nvngx_dlssd.dll` is missing or unsupported | The game's `nvngx_dlssd.dll` is a version the RR plugin doesn't read | `kitbash nr pack-info` shows the versions; rebuild with `--dlssd` and your own copy. |
+| `kitbash plugins` warns `more than one RR plugin` | OtterRR and OpenRR-ASI are both in the game | Delete `openrr-amd.asi`, `openrr-amd/` and `openrr-ngx-host.dll` (or move games with `sync`, see 6.3). |
+| `nr assemble`: `… says layoutSchema N in compat.json` | A DLSSNR-AMD package newer than this kitbash | Update kitbash, or use an older package. |
+| `nr assemble`: `… does not match the zip's own SHA256SUMS.txt` | The OpenRR zip is damaged or was changed | Download it again (`kitbash nr fetch`). |
 | Mod disappears after each start | GOverlay's launcher copies its own OptiScaler over it | Remove GOverlay's launch line for that game, or use the export route. |
 | `HTTP 403` on updates or fetch | GitHub's anonymous rate limit (about 60 per hour) | Wait an hour. |
 | Download checksum or size doesn't match | Damaged or interrupted download (nothing is kept) | Run it again; it starts over. |
@@ -1427,8 +1556,8 @@ copies you are entitled to use.
 1. `kitbash --version`.
 2. `kitbash log 200 > kitbash-log.txt`.
 3. `kitbash status` and, for the game, `kitbash scan --json` (only that game's record).
-4. The game's `OptiScaler.log` (turn on `Log.LogToFile` first), and `dlssnr-amd.log` / `openrr-amd.log` if you use
-   the NR/RR pack. All of these sit beside the game's program.
+4. The game's `OptiScaler.log` (turn on `Log.LogToFile` first), and `dlssnr-amd.log` / `OtterRR.log` /
+   `openrr-amd.log` if you use the NR/RR pack. All of these sit beside the game's program.
 5. `kitbash launch-log APPID` after a failed start or a crash.
 6. **Before you post:** replace your user name, home path and PC name with placeholders such as `you` and `MYPC`.
 
@@ -1483,7 +1612,7 @@ lists the rules it follows, where every file lives, and the settings files you m
 | Your drirc recipes | `~/.config/kitbash/drirc-recipes.json` |
 | kitbash's log | `~/.local/state/kitbash/manager.log` |
 | Per-game record, backups, kept files | `<game folder>/.kitbash/state.json`, `backup/`, `modified/` |
-| Game-side logs | `OptiScaler.log`, `dlssnr-amd.log`, `openrr-amd.log` beside the game's program |
+| Game-side logs | `OptiScaler.log`, `dlssnr-amd.log`, `OtterRR.log` or `openrr-amd.log` beside the game's program |
 
 ## 8.4 Settings files and environment variables
 
@@ -1495,12 +1624,14 @@ lists the rules it follows, where every file lives, and the settings files you m
 | `kind` | `goverlay`, `github` or `gitlab` |
 | `channel` | GOverlay channel: `edge` or `stable` |
 | `repo` | `owner/repo` (GitHub) or `group/project` (GitLab) |
-| `asset` | part of the release file's name to pick |
+| `asset` | part of the release file's name to pick (a name that ends with it wins; `.sha256`/`.asc`/`.sig` side files are skipped unless `asset` names one) |
 | `prerelease` | count prereleases (`true`/`false`) |
 | `loader` | loader file for the imported pack, e.g. `OptiScaler.dll` |
 | `raw` | download only, never import |
 
-When the file doesn't exist, kitbash uses its built-in sources.
+When the file doesn't exist, kitbash uses its built-in sources. When it exists, kitbash adds any built-in
+download-only source it lacks (`raw: true`, for example `otterrr-package`) and renames kitbash 0.2.0's
+`openrr-asi-package` to `otterrr-package`; your own entries stay as you wrote them.
 
 **`~/.config/kitbash/drirc-recipes.json`:** your own driver-profile recipes, in the same format as the built-in
 `crates/kitbash-core/data/drirc-recipes.json`. A recipe with the same `id` replaces the built-in one.
@@ -1573,9 +1704,22 @@ Model files
 NR (neural rendering)
 :   A neural network that redraws the finished frame with more detail. It does not change resolution.
 
+OpenRR
+:   OpenNeuralRendering's open-source Ray Reconstruction runtime for AMD cards (GPL-3.0-or-later from 0.1.8). From
+    0.1.8 it also publishes its own OptiScaler plugin (`openrr-amd-asi-*.zip`).
+
+OpenRR-ASI
+:   The old name of OtterRR (until December 2026). Its builds use the file names `openrr-amd.asi`, `openrr-amd/` and
+    `openrr-amd.ini`.
+
 OptiScaler
 :   A community mod that intercepts a game's DLSS, FSR or XeSS calls and swaps in another upscaler, frame generation
-    and plugins.
+    and plugins. From v10 (the nightlies, 10.0.0-pre1) it keeps everything but `OptiScaler.dll` and `OptiScaler.ini`
+    in an `OptiScaler/` folder, with plugins in `OptiScaler/plugins/`.
+
+OtterRR
+:   TheAutomatic's Ray Reconstruction plugin for OptiScaler (PolyForm Noncommercial 1.0.0, personal noncommercial use
+    only), built on OpenRR and DLSSNR-AMD. Files: `OptiScaler/plugins/OtterRR.asi`, `OtterRR/`, `OtterRR.ini`.
 
 Pack
 :   One version of one mod in kitbash's store.
@@ -1630,8 +1774,8 @@ which you download (or ask kitbash to download onto your own PC) under their own
 |---|---|---|---|
 | OptiScaler (github.com/optiscaler/OptiScaler, …/OptiScaler-nightly) | OptiScaler contributors | GPL-3.0 | imported and installed unmodified; ini editor; log check |
 | DLSSNR-AMD (gitlab.com/mochizuki0323/DLSSNR-AMD) | mochizuki0323 | MIT | `nr fetch`, `nr assemble` |
-| OpenRR-ASI (github.com/TheAutomatic/OpenRR-ASI) | TheAutomatic | PolyForm Noncommercial 1.0.0 | `nr fetch`, `nr assemble --openrr`; personal noncommercial use only |
-| OpenRR (github.com/OpenNeuralRendering/OpenRR) | Matheus Ferreira / OpenNR | MIT | upstream of OpenRR-ASI |
+| OtterRR, formerly OpenRR-ASI (github.com/TheAutomatic/OtterRR) | TheAutomatic | PolyForm Noncommercial 1.0.0 | `nr fetch`, `nr assemble --rr`; personal noncommercial use only |
+| OpenRR (github.com/OpenNeuralRendering/OpenRR) | Matheus Ferreira / OpenNR | GPL-3.0-or-later from 0.1.8 (MIT up to 0.1.7) | `nr fetch`, `nr assemble --rr` (its own plugin zip); upstream of OtterRR's kernels |
 | GOverlay (github.com/benjamimgois/goverlay) | Benjamim Gois and contributors | GPL-3.0 | optional settings and export target |
 | ngx-fsr4 (github.com/eugenesflanagin-spec/ngx-fsr4) | Eugene Flanagin | MIT | DLSS → FSR 4 tab |
 | drirc Profile Manager (not yet published) | Eugene Flanagin | MIT | Driver Profiles |
@@ -1641,11 +1785,11 @@ which you download (or ask kitbash to download onto your own PC) under their own
 FidelityFX SDK licence), Intel XeSS DLLs (Intel Simplified Software License) and Microsoft DirectX runtime files, each
 under its own licence. kitbash itself ships none of them. Details are in CREDITS.md.
 
-**OpenRR-ASI required notices**, reproduced verbatim from its NOTICE file:
+**OtterRR (formerly OpenRR-ASI) required notices**, reproduced verbatim from its NOTICE file (v2.0.1):
 
-> Required Notice: Copyright (c) 2026 TheAutomatic (https://github.com/TheAutomatic/OpenRR-ASI)
+> Required Notice: Copyright (c) 2026 TheAutomatic (https://github.com/TheAutomatic/OtterRR)
 >
-> Required Notice: This software (original works, modifications, standalone ASI plugin, packaging tooling, and compiled binaries by TheAutomatic in this repository) is completely free for noncommercial use under PolyForm Noncommercial License 1.0.0 (https://polyformproject.org/licenses/noncommercial/1.0.0). Commercial resale, paid redistribution, paid bundles, paid downloads/groups, and paid installation, tuning, or setup services are strictly prohibited. If you paid for this software, request a refund immediately!
+> Required Notice: This software (original works, modifications, standalone ASI plugin, packaging tooling, bundled OtterRR model/preset parameter packages, and compiled binaries by TheAutomatic in this repository) is completely free for noncommercial use under PolyForm Noncommercial License 1.0.0 (https://polyformproject.org/licenses/noncommercial/1.0.0). Commercial resale, paid redistribution, paid bundles, paid downloads/groups, and paid installation, tuning, or setup services are strictly prohibited. If you paid for this software, request a refund immediately!
 >
 > Required Notice: Noncommercial modifications and derivative works may credit their own authors, but MUST keep original author attribution (TheAutomatic), the official repository URL, all upstream copyright notices (including OpenNeuralRendering/OpenRR and mochizuki0323/DLSSNR-AMD), and all "Required Notice:" lines intact. Stripping attribution or altering binary metadata/version numbers to claim original authorship is strictly prohibited.
 
