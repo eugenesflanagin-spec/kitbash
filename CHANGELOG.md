@@ -54,6 +54,12 @@ seen may still work; please report what doesn't as an issue on the project's Git
   "ProductName" string in a plugin's data could be read instead, and OptiScaler v10's own version showed as "no version
   resource".
 - `updates` columns line up with long pack ids.
+- Install matches pack files to the game's files without regard to case, as Wine does. A game's own `Vulkan-1.dll`
+  (or `NVNGX_DLSSD.DLL`) is now backed up and replaced by the pack's `vulkan-1.dll`, instead of a second copy being
+  placed beside it; a pack's `plugins/` goes into the game's `Plugins/`. Uninstall restores the original names.
+- `sync` names the edited settings files it kept in `.kitbash/modified/` (CLI and GUI), and an old version's folder
+  it left because something else wrote into it (for example `openrr-amd/` after a move to OtterRR). Before, it said
+  only "updated".
 
 ### Changed (check if you scripted against 0.2.0)
 

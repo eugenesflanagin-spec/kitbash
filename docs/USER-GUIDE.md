@@ -60,8 +60,12 @@ graphics cards.
   network's weights). kitbash only copies model files you already have from a folder you name ("bring your own
   models"). **You are responsible for having the right to use them.** This guide does not explain how to obtain them.
 - **About DLSSNR-AMD's package:** `kitbash nr fetch` downloads DLSSNR-AMD's package, which includes its XOR difference files and calibration tables (upstream states they contain none of NVIDIA's weights); kitbash does not copy them into packs, and the weights only exist after your own model step with your own DLL.
-- **It never replaces another mod's DLL without asking.** A file that kitbash didn't put there is never overwritten
-  unless you add `--force`, and even then it is backed up first.
+- **It never replaces another mod's loader DLL without asking.** If the game folder already has a loader file that
+  kitbash didn't put there (`dxgi.dll`, `winmm.dll`, `version.dll` and the other proxy names, `OptiScaler.dll`,
+  `OptiScaler.ini`, `nvngx.dll`), install stops unless you add `--force`. Any other game file a pack replaces (for
+  example a game's own `vulkan-1.dll`) is not protected that way: kitbash moves it to `.kitbash/backup/` first,
+  installs its own, and puts the original back on uninstall. Names are compared without regard to case, as Windows
+  and Wine do.
 - **It never writes GOverlay's program or OptiScaler folders.** It edits GOverlay's settings files only when you use
   the GOverlay tab, and keeps a dated backup first. For GOverlay's DLSS-NR mode it only writes an export folder that you copy in
   yourself.
@@ -801,7 +805,13 @@ $ kitbash sync
 
 - It refuses a move across ABI numbers.
 - Loader packs keep the proxy name they were installed with.
-- Config files are replaced with the new version's: your changes to them are kept in `.kitbash/modified/`.
+- Config files are replaced with the new version's: your changes to them are kept in `.kitbash/modified/`, and the
+  line says so, for example `1 -> 2: updated; kept your edited OptiScaler.ini in .kitbash/modified/ (the new
+  version's copies are in place)`. Copy back the settings you want (`kitbash optiscaler set` is the easy way).
+- A folder of the old version that something else wrote into (for example a cache file an old plugin wrote into
+  `openrr-amd/`) is never deleted. The line ends with `left openrr-amd/ (holds files kitbash didn't place; …)`;
+  delete the folder yourself if you don't need it.
+- The GUI's Sync button shows the same lines.
 - **Undo:** activate the old version and sync again.
 
 ### kitbash pin

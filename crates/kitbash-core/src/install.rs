@@ -195,6 +195,39 @@ pub(crate) fn find_ci(dir: &Path, rel: &str) -> Option<PathBuf> {
     Some(cur)
 }
 
+/// `rel` spelled the way it already exists under `dir`: each part that exists (in any case, as Wine sees it) takes
+/// its on-disk spelling; the parts that don't exist keep theirs. A pack's `vulkan-1.dll` in a game folder that has
+/// `Vulkan-1.dll` becomes `Vulkan-1.dll`, so that file is backed up and replaced instead of sitting beside a second
+/// copy that Wine may or may not load.
+pub(crate) fn resolve_ci(dir: &Path, rel: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    let mut cur = dir.to_path_buf();
+    let mut on_disk = true;
+    for part in rel.components() {
+        let name = part.as_os_str();
+        if on_disk {
+            let hit = if cur.join(name).symlink_metadata().is_ok() {
+                Some(name.to_os_string())
+            } else {
+                let want = name.to_string_lossy().to_lowercase();
+                std::fs::read_dir(&cur)
+                    .ok()
+                    .and_then(|rd| rd.flatten().map(|e| e.file_name()).find(|n| n.to_string_lossy().to_lowercase() == want))
+            };
+            match hit {
+                Some(n) => {
+                    cur.push(&n);
+                    out.push(&n);
+                    continue;
+                }
+                None => on_disk = false,
+            }
+        }
+        out.push(name);
+    }
+    out
+}
+
 /// Pack files whose folder can't be created because a regular file of that
 /// name is already in the way (e.g. the pack has `plugins/x.asi` and the game
 /// folder has a file called `plugins`).
@@ -262,7 +295,9 @@ fn install_inner(target: &Path, game_key: &str, pack: &Pack, mode: InstallMode) 
     // can always be rolled back by `uninstall`.
     let r = (|| -> Result<()> {
         for f in &pack.files {
-            let rel = safe_rel(&f.dest)?;
+            // the name as the game folder already spells it (Wine ignores case)
+            let rel = resolve_ci(target, &safe_rel(&f.dest)?);
+            let dest = rel.to_string_lossy().to_string();
             no_symlinked_parents(target, &rel)?;
             let to = target.join(&rel);
             let mut new_dirs = Vec::new();
@@ -275,7 +310,7 @@ fn install_inner(target: &Path, game_key: &str, pack: &Pack, mode: InstallMode) 
             }
             let backed_up = to.symlink_metadata().is_ok();
             state.created_dirs.extend(new_dirs.into_iter().rev());
-            state.files.push(Placed { dest: f.dest.clone(), sha256: f.sha256.clone(), backed_up });
+            state.files.push(Placed { dest, sha256: f.sha256.clone(), backed_up });
             write_state(target, &state)?;
             if let Some(parent) = to.parent() {
                 std::fs::create_dir_all(parent)?;
@@ -439,6 +474,36 @@ pub struct SyncResult {
     pub status: String,
 }
 
+/// What a successful sync reports: "updated", plus the edited files kept in `.kitbash/modified/` (the new
+/// version's own copies are in place now) and the old version's folders that stayed because something else wrote
+/// into them (a plugin's cache in `openrr-amd/`, for example).
+fn sync_status(dir: &Path, old: &InstallState, new: &InstallState, kept: &[String]) -> String {
+    let mut st = String::from("updated");
+    if !kept.is_empty() {
+        st.push_str(&format!("; kept your edited {} in .kitbash/modified/ (the new version's copies are in place)", kept.join(", ")));
+    }
+    let used: Vec<String> = new.files.iter().map(|f| f.dest.to_lowercase()).collect();
+    let mut left: Vec<&String> = old
+        .created_dirs
+        .iter()
+        .filter(|d| dir.join(d).is_dir())
+        .filter(|d| {
+            let pre = format!("{}/", d.to_lowercase());
+            !used.iter().any(|u| u.starts_with(&pre))
+        })
+        .collect();
+    left.sort();
+    let top: Vec<String> = left
+        .iter()
+        .filter(|d| !left.iter().any(|p| p != *d && d.starts_with(&format!("{p}/"))))
+        .map(|d| format!("{d}/"))
+        .collect();
+    if !top.is_empty() {
+        st.push_str(&format!("; left {} (holds files kitbash didn't place; remove it if you don't need them)", top.join(", ")));
+    }
+    st
+}
+
 /// Move every managed game to its pack's active version. Everything that can
 /// be checked is checked before the old version is removed; if the new one
 /// still fails to install, the old one is put back. A changed ABI is never
@@ -477,8 +542,8 @@ pub fn sync() -> Result<Vec<SyncResult>> {
         } else if !blockers.is_empty() {
             r.status = format!("skipped: {}", blockers.join("; "));
         } else {
-            r.status = match uninstall_inner(&dir).and_then(|_| install_inner(&dir, &s.game_key, &active, s.mode)) {
-                Ok(_) => "updated".into(),
+            r.status = match uninstall_inner(&dir).and_then(|kept| install_inner(&dir, &s.game_key, &active, s.mode).map(|n| (kept, n))) {
+                Ok((kept, new)) => sync_status(&dir, &s, &new, &kept),
                 // put the old version back, under the proxy name it had
                 Err(e) => match store::load(&s.pack, &s.version)
                     .and_then(|old| crate::proxy::rename_for(&s.game_key, &old))
