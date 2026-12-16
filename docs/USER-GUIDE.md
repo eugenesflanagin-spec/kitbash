@@ -259,7 +259,7 @@ Every result shows up as a *toast*, a small message that pops up for a few secon
 | Folder | What is in it |
 |---|---|
 | `~/.local/share/kitbash/` | `store/<pack>/<version>/` (one copy of each mod version), `registry.json` (the active version of each pack), `installs.json` (list of game folders kitbash has installed into), `pins.json`, `proxy/`, `dlss-baseline/`, `dlss-state/`, `dlss-profiles.json` |
-| `~/.config/kitbash/` | `manual.json` (games you added by hand), `sources.json` (update sources, optional) and its `sources.schema` marker, `drirc-recipes.json` (your own recipes, optional) |
+| `~/.config/kitbash/` | `manual.json` (games you added by hand), `sources.json` (update sources, optional; kitbash only reads it), `drirc-recipes.json` (your own recipes, optional) |
 | `~/.cache/kitbash/` | `library.json` (the saved game list), `downloads/` |
 | `~/.local/state/kitbash/` | `manager.log` (the Log tab) |
 | Inside a game folder | `.kitbash/state.json` (what was installed), `.kitbash/backup/` (the original files), `.kitbash/modified/` (mod files you edited, kept when you uninstall) |
@@ -926,11 +926,9 @@ This capture was taken on 2026-12-16 on a fresh setup with no packs yet.
   - `no newer release for PACK than the active version`: nothing to fetch (or the check failed, as shown above).
   - `the source publishes no SHA-256…`: see "No published SHA-256" above.
   - `only https:// downloads are allowed`: a source in your `sources.json` points at a plain-http address.
-- **Your own sources:** in `~/.config/kitbash/sources.json` (see 8.4). A list written by kitbash 0.2.0 (it has the
-  built-in `openrr-asi-package`) is brought up to date once, the first time kitbash 0.3.0 reads it:
-  `openrr-asi-package` becomes `otterrr-package`, and new download-only sources are added. Any other file is used
-  exactly as written, and after that one update so is a 0.2.0 list: a source you remove stays removed. Sources you
-  added yourself are never changed.
+- **Your own sources:** in `~/.config/kitbash/sources.json` (see 8.4). kitbash only reads the file and uses it
+  exactly as written, with one exception: 0.2.0's built-in `openrr-asi-package` entry is read as `otterrr-package`.
+  Nothing is added, so a source you remove stays removed. Sources you added yourself are never changed.
 - **A `sources.json` with a typo** is reported (`could not check …/sources.json: not valid JSON …`) and no source is
   checked or downloaded until you fix or delete the file. kitbash never rewrites a file it cannot read.
 
@@ -1640,7 +1638,7 @@ lists the rules it follows, where every file lives, and the settings files you m
 | Game list cache | `~/.cache/kitbash/library.json` |
 | Downloads | `~/.cache/kitbash/downloads/` |
 | Manually added games | `~/.config/kitbash/manual.json` |
-| Update sources | `~/.config/kitbash/sources.json` (and `sources.schema`, see below) |
+| Update sources | `~/.config/kitbash/sources.json` (read only; see below) |
 | Your drirc recipes | `~/.config/kitbash/drirc-recipes.json` |
 | kitbash's log | `~/.local/state/kitbash/manager.log` |
 | Per-game record, backups, kept files | `<game folder>/.kitbash/state.json`, `backup/`, `modified/` |
@@ -1661,12 +1659,23 @@ lists the rules it follows, where every file lives, and the settings files you m
 | `loader` | loader file for the imported pack, e.g. `OptiScaler.dll` |
 | `raw` | download only, never import |
 
-When the file doesn't exist, kitbash uses its built-in sources. A list written by kitbash 0.2.0 (recognised by its
-built-in download-only `openrr-asi-package` on `TheAutomatic/OpenRR-ASI`) is updated once: kitbash renames that
-source to `otterrr-package`, adds the built-in download-only sources it lacks (`raw: true`), and saves the file. The
-first time kitbash reads sources it writes `sources.schema` next to `sources.json`; from then on, and for any file
-that is not a 0.2.0 list, the file is used exactly as written. To stop `kitbash nr fetch` downloading something,
-delete its entry and it stays deleted.
+When the file doesn't exist, kitbash uses its built-in sources. When it exists, kitbash uses it exactly as written
+and never writes it. One entry is read under its new name: kitbash 0.2.0's built-in download-only
+`openrr-asi-package` on `TheAutomatic/OpenRR-ASI` counts as `otterrr-package` (repo `TheAutomatic/OtterRR`, filter
+`.zip`), or is skipped if the list already has an `otterrr-package`. No source is ever added: to stop `kitbash nr
+fetch` downloading something, delete its entry and it stays deleted. To get a built-in source back, copy its line from
+the built-in list, which as a `sources.json` reads:
+
+```json
+[
+  {"pack": "optiscaler", "kind": "goverlay", "channel": "edge", "loader": "OptiScaler.dll"},
+  {"pack": "optiscaler", "kind": "github", "repo": "optiscaler/OptiScaler", "asset": ".7z", "loader": "OptiScaler.dll"},
+  {"pack": "dlssnr-amd-package", "kind": "gitlab", "repo": "mochizuki0323/DLSSNR-AMD", "asset": "Vulkan-Linux-", "raw": true},
+  {"pack": "otterrr-package", "kind": "github", "repo": "TheAutomatic/OtterRR", "asset": ".zip", "raw": true},
+  {"pack": "openrr-plugin-package", "kind": "github", "repo": "OpenNeuralRendering/OpenRR", "asset": "openrr-amd-asi-", "raw": true},
+  {"pack": "optiscaler-nightly-package", "kind": "github", "repo": "optiscaler/OptiScaler-nightly", "asset": ".7z", "prerelease": true, "raw": true}
+]
+```
 
 **`~/.config/kitbash/drirc-recipes.json`:** your own driver-profile recipes, in the same format as the built-in
 `crates/kitbash-core/data/drirc-recipes.json`. A recipe with the same `id` replaces the built-in one.

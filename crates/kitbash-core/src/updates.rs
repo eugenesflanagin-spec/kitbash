@@ -136,89 +136,54 @@ pub const OTTERRR_REPO: &str = "TheAutomatic/OtterRR";
 /// Download-only source of upstream OpenRR's plugin zip for the official OptiScaler.
 pub const OPENRR_PLUGIN_PACK: &str = "openrr-plugin-package";
 
-/// The `sources.json` layout this kitbash writes. Stored once in `sources.schema` next to `sources.json`; while it is
-/// missing, [`load_sources_in`] runs [`migrate_sources`] one time and saves the result. (A later schema needs its
-/// own step: running [`migrate_sources`] again would bring back sources the user removed.)
-pub const SOURCES_SCHEMA: u32 = 2;
-
-/// Bring a `sources.json` written by kitbash 0.2.0 up to date. Runs once per file (see [`load_sources_in`]), and
-/// changes only a file that carries 0.2.0's built-in `openrr-asi-package` (download-only, repo
-/// `TheAutomatic/OpenRR-ASI`), the mark of a list kitbash 0.2.0 wrote:
+/// Read a `sources.json` written for kitbash 0.2.0 with today's names. Exactly one thing changes, in memory only:
+/// 0.2.0's built-in `openrr-asi-package` (download-only, repo `TheAutomatic/OpenRR-ASI`) becomes the OtterRR
+/// source, in place, because the repository was renamed and v2.0.1's zip no longer ends in `-OptiScaler.zip`. If
+/// the list already has an `otterrr-package`, the old entry is skipped instead, so OtterRR is not fetched twice.
 ///
-/// * that source becomes the OtterRR source: the repository was renamed and v2.0.1's zip no longer ends in
-///   `-OptiScaler.zip`;
-/// * the download-only sources added since (the OptiScaler nightlies, OpenRR's plugin) are added when missing.
-///
-/// Any other file, and every source of the user's own (another pack id, or not download-only), is left as written:
-/// a list without OtterRR may be a choice.
-pub fn migrate_sources(mut v: Vec<Source>) -> Vec<Source> {
+/// Nothing is added (a built-in the user left out stays out), nothing else is dropped or reordered, and the file
+/// itself is never rewritten, so duplicates and keys kitbash does not know stay in it as the user wrote them.
+pub fn migrate_sources(v: Vec<Source>) -> Vec<Source> {
     let is_020_builtin = |s: &Source| {
         s.pack == "openrr-asi-package" && s.raw && s.repo.as_deref().is_some_and(|r| r.eq_ignore_ascii_case("TheAutomatic/OpenRR-ASI"))
     };
-    if !v.iter().any(is_020_builtin) {
-        return v;
-    }
-    for s in &mut v {
-        if is_020_builtin(s) {
-            s.pack = OTTERRR_PACK.into();
-            s.repo = Some(OTTERRR_REPO.into());
-            if s.asset.as_deref().is_none_or(|a| a.eq_ignore_ascii_case("-OptiScaler.zip")) {
-                s.asset = Some(".zip".into());
+    let has_otter = v.iter().any(|s| s.pack == OTTERRR_PACK);
+    v.into_iter()
+        .filter(|s| !(has_otter && is_020_builtin(s)))
+        .map(|mut s| {
+            if is_020_builtin(&s) {
+                s.pack = OTTERRR_PACK.into();
+                s.repo = Some(OTTERRR_REPO.into());
+                if s.asset.as_deref().is_none_or(|a| a.eq_ignore_ascii_case("-OptiScaler.zip")) {
+                    s.asset = Some(".zip".into());
+                }
             }
-        }
-    }
-    let mut seen = std::collections::BTreeSet::new();
-    v.retain(|s| !s.raw || seen.insert(s.pack.clone()));
-    for d in default_sources().into_iter().filter(|d| d.raw) {
-        if !v.iter().any(|s| s.pack == d.pack) {
-            v.push(d);
-        }
-    }
-    v
+            s
+        })
+        .collect()
 }
 
 /// Read the sources from `dir/sources.json` (see [`sources`]); the second value holds warnings for the user.
+/// kitbash only reads this file; it never writes it.
 ///
-/// * No file: the built-in sources. The schema marker is written, so a `sources.json` the user writes later is
-///   taken exactly as written.
+/// * No file: the built-in sources.
 /// * A file that does not parse: no sources at all and a warning. Falling back to the built-in list would bring back
 ///   download sources the user removed.
-/// * A file without the schema marker: [`migrate_sources`] runs once (it changes only a list kitbash 0.2.0 wrote),
-///   the result is saved and the marker written. After that the file is read as it is, so a source the user removes
-///   stays removed.
+/// * Otherwise the list as written, with 0.2.0's OpenRR-ASI entry read as OtterRR ([`migrate_sources`]).
 pub fn load_sources_in(dir: &Path) -> (Vec<Source>, Vec<String>) {
     let file = dir.join("sources.json");
-    let marker = dir.join("sources.schema");
-    let schema = std::fs::read_to_string(&marker).ok().and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0);
     let text = match std::fs::read_to_string(&file) {
         Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            if schema < SOURCES_SCHEMA {
-                let _ = std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&marker, format!("{SOURCES_SCHEMA}\n")));
-            }
-            return (default_sources(), Vec::new());
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (default_sources(), Vec::new()),
         Err(e) => return (Vec::new(), vec![format!("{}: {e}; no sources are checked", file.display())]),
     };
-    let v: Vec<Source> = match serde_json::from_str(&text) {
-        Ok(v) => v,
+    match serde_json::from_str::<Vec<Source>>(&text) {
+        Ok(v) => (migrate_sources(v), Vec::new()),
         Err(e) => {
             let w = format!("{}: not valid JSON ({e}); no sources are checked until it is fixed or deleted", file.display());
             log::line(format!("updates: {w}"));
-            return (Vec::new(), vec![w]);
+            (Vec::new(), vec![w])
         }
-    };
-    if schema != 0 {
-        return (v, Vec::new());
-    }
-    let m = migrate_sources(v.clone());
-    let saved = if m == v { Ok(()) } else { install::write_atomic(&file, serde_json::to_string_pretty(&m).unwrap_or_default().as_bytes()) };
-    match saved.and_then(|_| std::fs::write(&marker, format!("{SOURCES_SCHEMA}\n")).map_err(Into::into)) {
-        Ok(()) => {
-            log::line(format!("updates: {} brought up to date (once, schema {SOURCES_SCHEMA})", file.display()));
-            (m, Vec::new())
-        }
-        Err(e) => (m, vec![format!("{}: could not save the updated list: {e:#}", file.display())]),
     }
 }
 
@@ -338,11 +303,9 @@ pub fn sources() -> Vec<Source> {
     load_sources_in(&paths::config_dir()).0
 }
 
-/// Write `<config>/sources.json` and the schema marker (so it is read exactly as written).
+/// Write `<config>/sources.json` (not used by kitbash itself, which only reads the file).
 pub fn save_sources(s: &[Source]) -> Result<()> {
-    let dir = paths::config_dir();
-    install::write_atomic(&dir.join("sources.json"), serde_json::to_string_pretty(s)?.as_bytes())?;
-    install::write_atomic(&dir.join("sources.schema"), format!("{SOURCES_SCHEMA}\n").as_bytes())
+    install::write_atomic(&paths::config_dir().join("sources.json"), serde_json::to_string_pretty(s)?.as_bytes())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -933,31 +896,66 @@ mod tests {
         assert_eq!(pick_asset(&mochi, "nothing"), None);
     }
 
+    fn write_sources(dir: &Path, json: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("sources.json"), json).unwrap();
+    }
+
+    /// A 0.2.0 list: only its built-in OpenRR-ASI entry changes, in place; the user's own source stays, nothing is
+    /// added, and the file is never rewritten.
     #[test]
-    fn old_sources_json_is_brought_up_to_date() {
-        // what kitbash 0.2.0 wrote, plus a source the user added
-        let old: Vec<Source> = serde_json::from_str(
-            r#"[{"pack":"optiscaler","kind":"goverlay","channel":"edge","loader":"OptiScaler.dll"},
-                {"pack":"dlssnr-amd-package","kind":"gitlab","repo":"mochizuki0323/DLSSNR-AMD","asset":"Vulkan-Linux-","raw":true},
-                {"pack":"openrr-asi-package","kind":"github","repo":"TheAutomatic/OpenRR-ASI","asset":"-OptiScaler.zip","raw":true},
-                {"pack":"mine","kind":"github","repo":"someone/thing","asset":".zip"}]"#,
-        )
-        .unwrap();
-        let v = migrate_sources(old);
-        let o = v.iter().find(|s| s.pack == OTTERRR_PACK).expect("OpenRR-ASI became OtterRR");
-        assert_eq!((o.repo.as_deref(), o.asset.as_deref()), (Some(OTTERRR_REPO), Some(".zip")));
-        assert!(!v.iter().any(|s| s.pack == "openrr-asi-package"));
-        assert_eq!(v.iter().filter(|s| s.pack == OTTERRR_PACK).count(), 1, "no duplicate");
-        for p in ["optiscaler-nightly-package", OPENRR_PLUGIN_PACK, "dlssnr-amd-package"] {
-            assert!(v.iter().any(|s| s.pack == p), "{p} added or kept");
-        }
-        assert!(v.iter().any(|s| s.pack == "mine" && s.repo.as_deref() == Some("someone/thing")), "the user's own source stays");
-        // a current list is left as it is
+    fn old_sources_json_renames_only_the_openrr_asi_entry() {
+        crate::testutil::sandbox();
+        let d = tempfile::tempdir().unwrap();
+        let old = r#"[{"pack":"optiscaler","kind":"goverlay","channel":"edge","loader":"OptiScaler.dll"},
+            {"pack":"dlssnr-amd-package","kind":"gitlab","repo":"mochizuki0323/DLSSNR-AMD","asset":"Vulkan-Linux-","raw":true},
+            {"pack":"openrr-asi-package","kind":"github","repo":"TheAutomatic/OpenRR-ASI","asset":"-OptiScaler.zip","raw":true},
+            {"pack":"mine","kind":"github","repo":"someone/thing","asset":".zip"}]"#;
+        write_sources(d.path(), old);
+        let (v, w) = load_sources_in(d.path());
+        assert!(w.is_empty(), "{w:?}");
+        let packs: Vec<&str> = v.iter().map(|s| s.pack.as_str()).collect();
+        assert_eq!(packs, ["optiscaler", "dlssnr-amd-package", OTTERRR_PACK, "mine"], "renamed in place, nothing added");
+        assert_eq!((v[2].repo.as_deref(), v[2].asset.as_deref()), (Some(OTTERRR_REPO), Some(".zip")));
+        assert_eq!(std::fs::read_to_string(d.path().join("sources.json")).unwrap(), old, "the file is never rewritten");
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1, "no other file is written");
+        // the built-in list is left as it is
         assert_eq!(migrate_sources(default_sources()), default_sources());
     }
 
+    /// The re-review's reproduction: a 0.2.0 list without the nightly source (the user removed it), two
+    /// download-only sources with the same pack id, and a key kitbash does not know. Only the OpenRR-ASI entry
+    /// changes; the removed built-in stays removed, both duplicates and the unknown key survive.
+    #[test]
+    fn migration_never_adds_drops_or_rewrites_anything_else() {
+        crate::testutil::sandbox();
+        let d = tempfile::tempdir().unwrap();
+        let list = r#"[{"pack":"dlssnr-amd-package","kind":"gitlab","repo":"mochizuki0323/DLSSNR-AMD","asset":"Vulkan-Linux-","raw":true},
+            {"pack":"openrr-asi-package","kind":"github","repo":"TheAutomatic/OpenRR-ASI","asset":"-OptiScaler.zip","raw":true},
+            {"pack":"mine","kind":"github","repo":"a/b","asset":".zip","raw":true},
+            {"pack":"mine","kind":"github","repo":"c/d","asset":".zip","raw":true,"note":"kept by the user"}]"#;
+        write_sources(d.path(), list);
+        for _ in 0..2 {
+            let (v, w) = load_sources_in(d.path());
+            assert!(w.is_empty(), "{w:?}");
+            assert_eq!(v.len(), 4, "{v:?}");
+            assert!(!v.iter().any(|s| s.pack == "optiscaler-nightly-package" || s.pack == OPENRR_PLUGIN_PACK), "no built-in is added");
+            let mine: Vec<&str> = v.iter().filter(|s| s.pack == "mine").filter_map(|s| s.repo.as_deref()).collect();
+            assert_eq!(mine, ["a/b", "c/d"], "both duplicates survive, in order");
+            assert_eq!(v[1].pack, OTTERRR_PACK);
+        }
+        let on_disk = std::fs::read_to_string(d.path().join("sources.json")).unwrap();
+        assert_eq!(on_disk, list);
+        assert!(on_disk.contains(r#""note":"kept by the user""#), "the unknown key survives");
+        // a removed OtterRR / OpenRR-ASI entry stays removed
+        let without: String = list.lines().filter(|l| !l.contains("openrr-asi-package")).collect::<Vec<_>>().join("\n");
+        write_sources(d.path(), &without);
+        assert!(!load_sources_in(d.path()).0.iter().any(|s| s.pack == OTTERRR_PACK));
+    }
+
     /// Only kitbash 0.2.0's own download-only OpenRR-ASI source is renamed; a pack of the user's on the old repo
-    /// keeps its id, repo and filter.
+    /// keeps its id, repo and filter. When the list already has OtterRR, the old entry is not turned into a second
+    /// one.
     #[test]
     fn migration_renames_only_the_builtin_openrr_asi_source() {
         let mine: Vec<Source> = serde_json::from_str(
@@ -965,66 +963,35 @@ mod tests {
                 {"pack":"openrr-asi-package","kind":"github","repo":"TheAutomatic/OpenRR-ASI","asset":"-OptiScaler.zip"}]"#,
         )
         .unwrap();
-        assert_eq!(migrate_sources(mine.clone()), mine, "non-raw sources on the old repo are the user's own; nothing is added");
+        assert_eq!(migrate_sources(mine.clone()), mine, "non-raw sources on the old repo are the user's own");
+        let both: Vec<Source> = serde_json::from_str(
+            r#"[{"pack":"openrr-asi-package","kind":"github","repo":"TheAutomatic/OpenRR-ASI","raw":true},
+                {"pack":"otterrr-package","kind":"github","repo":"TheAutomatic/OtterRR","asset":".zip","raw":true,"prerelease":true}]"#,
+        )
+        .unwrap();
+        let v = migrate_sources(both.clone());
+        assert_eq!(v, both[1..].to_vec(), "one OtterRR source, the user's own");
     }
 
-    fn write_sources(dir: &Path, json: &str) {
-        std::fs::create_dir_all(dir).unwrap();
-        std::fs::write(dir.join("sources.json"), json).unwrap();
-    }
-
-    /// The migration runs once: a download source the user removes afterwards is not added back.
+    /// The built-in list printed in the user guide (8.4) is the real one.
     #[test]
-    fn migration_runs_once_and_removed_sources_stay_removed() {
-        crate::testutil::sandbox();
-        let d = tempfile::tempdir().unwrap();
-        let dir = d.path();
-        write_sources(dir, r#"[{"pack":"openrr-asi-package","kind":"github","repo":"TheAutomatic/OpenRR-ASI","asset":"-OptiScaler.zip","raw":true}]"#);
-        let (v, w) = load_sources_in(dir);
-        assert!(w.is_empty(), "{w:?}");
-        assert!(v.iter().any(|s| s.pack == OTTERRR_PACK) && v.iter().any(|s| s.pack == OPENRR_PLUGIN_PACK));
-        assert_eq!(std::fs::read_to_string(dir.join("sources.schema")).unwrap().trim(), SOURCES_SCHEMA.to_string());
-        let saved: Vec<Source> = serde_json::from_str(&std::fs::read_to_string(dir.join("sources.json")).unwrap()).unwrap();
-        assert_eq!(saved, v, "the migrated list was saved");
-        // the user removes OtterRR (PolyForm Noncommercial) and OpenRR's plugin
-        let kept: Vec<Source> = v.into_iter().filter(|s| s.pack != OTTERRR_PACK && s.pack != OPENRR_PLUGIN_PACK).collect();
-        write_sources(dir, &serde_json::to_string(&kept).unwrap());
-        let (again, w) = load_sources_in(dir);
-        assert!(w.is_empty(), "{w:?}");
-        assert_eq!(again, kept, "removed sources stay removed");
-        assert!(!again.iter().any(|s| s.pack == OTTERRR_PACK));
+    fn the_guides_builtin_list_matches_default_sources() {
+        let guide = include_str!("../../../docs/USER-GUIDE.md");
+        let start = guide.find("the built-in list, which as a `sources.json` reads:\n\n```json\n").expect("guide block");
+        let rest = &guide[start..];
+        let rest = &rest[rest.find("[\n").unwrap()..];
+        let json = &rest[..rest.find("\n```").unwrap()];
+        let v: Vec<Source> = serde_json::from_str(json).unwrap();
+        assert_eq!(v, default_sources());
     }
 
-    /// No sources.json yet: the built-in list, and a file the user writes later is read exactly as written.
+    /// No sources.json: the built-in list, and nothing is written.
     #[test]
-    fn fresh_config_reads_a_later_sources_json_as_written() {
-        crate::testutil::sandbox();
+    fn no_sources_json_means_the_builtin_list_and_no_writes() {
         let d = tempfile::tempdir().unwrap();
         let dir = d.path().join("config");
-        let (v, w) = load_sources_in(&dir);
-        assert_eq!((v, w), (default_sources(), Vec::new()));
-        assert!(dir.join("sources.schema").is_file());
-        let only = r#"[{"pack":"optiscaler","kind":"goverlay","channel":"edge","loader":"OptiScaler.dll"}]"#;
-        write_sources(&dir, only);
-        let (v, _) = load_sources_in(&dir);
-        assert_eq!(v.len(), 1, "no download-only source added to the user's own file");
-    }
-
-    /// A sources.json the user wrote (or restored) without the marker, before kitbash ever read one, is not a 0.2.0
-    /// list: it is taken as written, OtterRR is not added, and the file is not rewritten.
-    #[test]
-    fn a_users_list_without_the_marker_is_taken_as_written() {
-        crate::testutil::sandbox();
-        let d = tempfile::tempdir().unwrap();
-        let mine = r#"[{"pack":"dlssnr-amd-package","kind":"gitlab","repo":"mochizuki0323/DLSSNR-AMD","asset":"Vulkan-Linux-","raw":true}]"#;
-        write_sources(d.path(), mine);
-        let (v, w) = load_sources_in(d.path());
-        assert!(w.is_empty(), "{w:?}");
-        assert_eq!(v.len(), 1, "nothing added: {v:?}");
-        assert!(!v.iter().any(|s| s.pack == OTTERRR_PACK));
-        assert_eq!(std::fs::read_to_string(d.path().join("sources.json")).unwrap(), mine, "the file is not rewritten");
-        assert!(d.path().join("sources.schema").is_file());
-        assert_eq!(load_sources_in(d.path()).0, v);
+        assert_eq!(load_sources_in(&dir), (default_sources(), Vec::new()));
+        assert!(!dir.exists());
     }
 
     /// A typo in sources.json is reported, and nothing is checked or downloaded (the built-in list would bring back
@@ -1040,7 +1007,6 @@ mod tests {
         assert_eq!(w.len(), 1);
         assert!(w[0].contains("sources.json: not valid JSON"), "{w:?}");
         assert_eq!(std::fs::read_to_string(d.path().join("sources.json")).unwrap(), bad, "the file is left alone");
-        assert!(!d.path().join("sources.schema").exists(), "no marker until the file is read once");
     }
 
     /// `updates --fetch` leaves out installer notes at the top and NVIDIA files and downloaders at any depth.
