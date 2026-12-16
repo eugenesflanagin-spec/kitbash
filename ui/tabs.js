@@ -168,7 +168,7 @@ async function govMango() {
 // Colour groups for OptiScaler sections, so related ones read together.
 const OPTI_GROUPS = [
   ["upscale", "Upscaling & image", ["upscalers", "fsr", "xess", "dlss", "dlssd", "sharpness", "cas", "outputscaling", "upscaleratio", "qualityoverrides", "drs", "initflags", "mipmap", "anisotropy"]],
-  ["fg", "Frame generation", ["framegen", "fsrfg", "xefg", "dlssg", "optifg", "fsrfginputs", "nvngxfg", "reprojection", "framerate"]],
+  ["fg", "Frame generation", ["framegen", "fsrfg", "xefg", "flipmeter", "dlssg", "optifg", "fsrfginputs", "nvngxfg", "reprojection", "framerate"]],
   ["compat", "Compatibility & spoofing", ["spoofing", "fakenvapi", "nvapi", "inputs", "hooks", "libraries", "dx11withdx12", "plugins", "processfilter"]],
   ["display", "Menu & display", ["menu", "hdr", "v-sync", "magnifier"]],
   ["fix", "Fixes & logging", ["hotfix", "log"]],

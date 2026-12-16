@@ -35,7 +35,8 @@ pub fn section(name: &str) -> Option<&'static str> {
         "fakenvapi" => "fakenvapi stands in for NVIDIA's driver API, so Reflex and DLSS menus work on AMD/Intel and can be mapped to AntiLag 2 or XeLL.",
         "nvapi" => "Tweaks for the real NVIDIA driver API.",
         "inputs" => "Which upscaler calls from the game OptiScaler intercepts (DLSS, XeSS, FSR 2/3, FidelityFX). Off means the game's calls pass through untouched.",
-        "plugins" => "Extra mods OptiScaler can load for you: ASI plugins, ReShade, Special K.",
+        "plugins" => "Extra mods OptiScaler can load for you: ASI plugins (DLSSNR-AMD, OtterRR, OpenRR), ReShade, Special K.",
+        "flipmeter" => "OptiScaler v10's Flip Meter frame generation output: how many frames it adds (MFG), or a fixed target frame rate.",
         "dx11withdx12" => "Options for running a DX12 upscaler inside a DX11 game.",
         "hotfix" => "Fixes for specific game problems (colour glitches, broken overlays, odd resource states). Most games need none.",
         "libraries" => "Where OptiScaler looks for the DLLs it loads. auto = beside the game or in the OptiScaler folder.",
@@ -122,6 +123,13 @@ pub fn key(section: &str, name: &str) -> Option<&'static str> {
         ("hotfix", "motionvectorresourcebarrier") => "Companion to ColorResourceBarrier for Unreal Engine games on AMD: set to 8 (unordered access state).",
         ("hotfix", "depthresourcebarrier") | ("hotfix", "colormaskresourcebarrier") | ("hotfix", "exposureresourcebarrier") | ("hotfix", "outputresourcebarrier") =>
             "Force the D3D12 resource state OptiScaler assumes for this texture (same idea as ColorResourceBarrier). Only for a game whose image is corrupted; leave on auto otherwise.",
+        // ASI plugins (OptiScaler v10)
+        ("plugins", "path") => "Where OptiScaler looks for plugins. auto = the plugins folder inside OptiScaler's own folder (OptiScaler\\plugins\\ in v10). NR/RR plugins from kitbash packs live there.",
+        ("plugins", "loadasiplugins") => "Load the .asi files in the plugins folder. DLSSNR-AMD, OtterRR and OpenRR are ASI plugins: without true they do nothing (kitbash plugins GAME --load-on sets it).",
+        ("plugins", "lateasipluginsdelay") => "Seconds before OptiScaler loads the plugins whose names end in -loadlate (default 30). RR plugins (OtterRR, OpenRR) must NOT be renamed to load late: they have to be there when the game creates its device.",
+        // Flip Meter (OptiScaler v10)
+        ("flipmeter", "interpolationcount") => "How many frames the Flip Meter output adds per real frame: 1 = 2X, 2 = 3X up to 5 = 6X. More than 1 needs a Windows driver registry value (see the ini comment), so under Proton keep 1.",
+        ("flipmeter", "targetfps") => "A fixed output frame rate instead of a fixed count; needs VRR. Set it a little below the display's refresh rate. 0 = off.",
         // DLSS presets
         ("dlss", "renderpresetoverride") => "Force the DLSS render preset below instead of the game's choice (presets K/J are the newer transformer model). Only matters when DLSS itself is the upscaler.",
         _ => return None,
@@ -141,7 +149,8 @@ pub fn options(section: &str, name: &str) -> Option<&'static [(&'static str, &'s
         ],
         ("reprojection", "latelatch" | "directioncache" | "parallaxauto" | "thirdpersondetection")
         | ("menu", "customtabenabled")
-        | ("dlssg", "usegamesreflexmarkers") => BOOL,
+        | ("dlssg", "usegamesreflexmarkers")
+        | ("plugins", "loadasiplugins" | "loadspecialk" | "loadreshade") => BOOL,
         _ => return None,
     })
 }
@@ -156,5 +165,10 @@ mod tests {
         assert!(key("Reprojection", "FillMode").unwrap().contains("dithering"));
         assert!(key("FrameGen", "RectTop").is_some());
         assert!(key("Nope", "Nope").is_none());
+        // OptiScaler v10's plugin and Flip Meter keys
+        assert!(section("FlipMeter").is_some());
+        assert!(key("Plugins", "LateAsiPluginsDelay").unwrap().contains("must NOT"));
+        assert!(key("Plugins", "LoadAsiPlugins").is_some() && key("FlipMeter", "TargetFps").is_some());
+        assert_eq!(options("Plugins", "LoadAsiPlugins").map(|o| o.len()), Some(2));
     }
 }
