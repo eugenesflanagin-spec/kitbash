@@ -582,6 +582,15 @@ pub fn check() -> (Vec<Available>, Vec<String>) {
 /// Unpack an archive into a fresh dir; returns the dir to import (the single
 /// top-level folder if the archive has one).
 fn unpack(archive: &Path, into: &Path) -> Result<PathBuf> {
+    let r = unpack_inner(archive, into);
+    if r.is_err() {
+        // a refused archive leaves nothing behind (no half-unpacked tree, no symlink)
+        let _ = std::fs::remove_dir_all(into);
+    }
+    r
+}
+
+fn unpack_inner(archive: &Path, into: &Path) -> Result<PathBuf> {
     let _ = std::fs::remove_dir_all(into);
     std::fs::create_dir_all(into)?;
     let n = archive.to_string_lossy().to_lowercase();
@@ -597,7 +606,7 @@ fn unpack(archive: &Path, into: &Path) -> Result<PathBuf> {
         })
         .with_context(|| format!("unpack {}", archive.display()))?;
     } else if n.ends_with(".zip") {
-        zip::ZipArchive::new(std::fs::File::open(archive)?)?.extract(into).with_context(|| format!("unpack {}", archive.display()))?;
+        store::unzip_checked(archive, into)?;
     } else {
         // other formats (.rar, .tar.*): only if a system unpacker exists
         let st = Command::new("bsdtar")
@@ -1028,6 +1037,100 @@ mod tests {
         assert!(format!("{e:#}").contains("not a valid pack id"), "{e:#}");
     }
 
+    /// A zip with the given entries: (name, Some(contents)) for a file, (name, None) for a symlink to /etc/hostname.
+    pub(crate) fn hostile_zip(path: &Path, entries: &[(&str, Option<&str>)]) {
+        use std::io::Write;
+        let mut w = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for (name, body) in entries {
+            match body {
+                Some(b) => {
+                    w.start_file(*name, o).unwrap();
+                    w.write_all(b.as_bytes()).unwrap();
+                }
+                None => w.add_symlink(*name, "/etc/hostname", o).unwrap(),
+            }
+        }
+        w.finish().unwrap();
+    }
+
+    /// Hostile archives into `updates --fetch`'s unpacker: `../` and absolute names, symlinks and hardlinks, as zip,
+    /// tar and 7z. Each is refused, or (absolute names in a tar: bsdtar strips the leading `/`) kept inside the
+    /// folder; nothing is ever written beside it.
+    #[test]
+    fn hostile_archives_never_write_outside_the_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let base = d.path().join("work");
+        std::fs::create_dir_all(&base).unwrap();
+        let outside = |name: &str| d.path().join(name).exists() || base.join(name).exists();
+        // zip: refused before anything is written
+        for (n, entries) in [
+            ("dotdot.zip", vec![("../escaped.txt", Some("x"))]),
+            ("abs.zip", vec![("/tmp/kitbash-abs-escaped.txt", Some("x"))]),
+            ("link.zip", vec![("passwd-link", None), ("a.dll", Some("MZ"))]),
+            ("link-then-file.zip", vec![("dir", None), ("dir/through.txt", Some("x"))]),
+        ] {
+            let z = d.path().join(n);
+            hostile_zip(&z, &entries);
+            let into = base.join(format!("{n}.out"));
+            let e = unpack(&z, &into).unwrap_err();
+            assert!(format!("{e:#}").contains("refusing"), "{n}: {e:#}");
+            assert!(!into.exists(), "{n}: the refused archive's folder is gone");
+        }
+        assert!(!outside("escaped.txt") && !Path::new("/tmp/kitbash-abs-escaped.txt").exists());
+        if !crate::testutil::have_bsdtar("hostile tar/7z") {
+            return;
+        }
+        let src = d.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("x.txt"), "x").unwrap();
+        std::fs::write(src.join("a"), "a").unwrap();
+        std::fs::hard_link(src.join("a"), src.join("b")).unwrap();
+        std::os::unix::fs::symlink("/etc/hostname", src.join("link")).unwrap();
+        let victim = d.path().join("victim.txt");
+        std::fs::write(&victim, "secret").unwrap();
+        // options first, then the member names (resolved in src)
+        let tar = |name: &str, args: &[&str]| {
+            let a = d.path().join(name);
+            let split = args.iter().position(|x| !x.starts_with('-') && !x.starts_with(',') && *x != "7zip").unwrap_or(args.len());
+            let st = Command::new("bsdtar").arg("-cf").arg(&a).args(&args[..split]).arg("-C").arg(&src).args(&args[split..]).status().unwrap();
+            assert!(st.success(), "building {name}");
+            a
+        };
+        let v = victim.display().to_string();
+        let cases = [
+            ("dotdot.tar", tar("dotdot.tar", &["-P", "-s", ",^x.txt$,../escaped.txt,", "x.txt"]), true),
+            ("link.tar", tar("link.tar", &["link", "x.txt"]), true),
+            ("hardlink-dotdot.tar", tar("hardlink-dotdot.tar", &["-P", "-s", ",^a$,../victim.txt,", "a", "b"]), true),
+            // absolute names and absolute hardlink targets: bsdtar unpacks them inside the folder
+            ("abs.tar", tar("abs.tar", &["-P", "-s", &format!(",^x.txt$,{},", d.path().join("abs-escaped.txt").display()), "x.txt"]), false),
+            ("hardlink-abs.tar", tar("hardlink-abs.tar", &["-P", "-s", &format!(",^a$,{v},"), "a", "b"]), false),
+            ("dotdot.7z", tar("dotdot.7z", &["--format", "7zip", "-P", "-s", ",^x.txt$,../escaped7.txt,", "x.txt"]), true),
+            ("abs.7z", tar("abs.7z", &["--format", "7zip", "-P", "-s", &format!(",^x.txt$,{},", d.path().join("abs7-escaped.txt").display()), "x.txt"]), true),
+        ];
+        for (n, a, refused) in cases {
+            let into = base.join(format!("{n}.out"));
+            let r = unpack(&a, &into);
+            if refused {
+                assert!(r.is_err(), "{n} was not refused");
+                assert!(!into.exists(), "{n}: the refused archive's folder is gone");
+            }
+            for e in walkdir::WalkDir::new(&into).min_depth(1).into_iter().flatten() {
+                assert!(!e.path_is_symlink(), "{n}: symlink {} left", e.path().display());
+            }
+        }
+        // the same 7z writer with a plain name unpacks fine, so the refusals above are the path guard's
+        let ok7 = tar("ok.7z", &["--format", "7zip", "x.txt"]);
+        let root = unpack(&ok7, &base.join("ok7.out")).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("x.txt")).unwrap(), "x");
+        let e = unpack(&d.path().join("dotdot.7z"), &base.join("dd7.out")).unwrap_err();
+        assert!(format!("{e:#}").contains("points outside the folder"), "{e:#}");
+        for f in ["escaped.txt", "escaped7.txt", "abs-escaped.txt", "abs7-escaped.txt"] {
+            assert!(!outside(f), "{f} was written outside the folder");
+        }
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "secret");
+    }
+
     #[test]
     fn versions_become_store_safe() {
         assert_eq!(store_version("v0.9.4"), "0.9.4");
@@ -1043,7 +1146,8 @@ mod tests {
         let zip = d.path().join("a.zip");
         let st = Command::new("bsdtar").arg("-a").arg("-cf").arg(&zip).arg("-C").arg(d.path().join("src")).arg("OptiScaler").status();
         if !st.is_ok_and(|s| s.success()) {
-            return; // bsdtar not installed
+            assert!(!crate::testutil::have_bsdtar("updates"), "bsdtar is installed but failed");
+            return;
         }
         let root = unpack(&zip, &d.path().join("out")).unwrap();
         assert!(root.ends_with("OptiScaler") && root.join("OptiScaler.dll").is_file());

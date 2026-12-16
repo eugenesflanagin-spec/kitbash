@@ -24,5 +24,20 @@ mod vdf;
 pub mod winereg;
 
 pub use install::{InstallMode, InstallState};
+
+#[cfg(test)]
+pub(crate) mod testutil {
+    use std::io::Write;
+
+    /// True when bsdtar (libarchive) is installed. Without it a test that needs it says so on the real stderr,
+    /// which the test harness does not capture, so a green run without bsdtar is visible as such.
+    pub fn have_bsdtar(test: &str) -> bool {
+        let ok = std::process::Command::new("bsdtar").arg("--version").output().is_ok_and(|o| o.status.success());
+        if !ok {
+            let _ = writeln!(std::io::stderr(), "skipped: bsdtar missing ({test})");
+        }
+        ok
+    }
+}
 pub use library::Game;
 pub use store::{Pack, PackFile};

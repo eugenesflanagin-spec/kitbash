@@ -113,16 +113,42 @@ pub struct ImportOpts {
     pub proxy: Option<String>,
 }
 
+/// Unpack a zip into `into`, refusing first (before anything is written) an entry that is a symlink or whose name
+/// leaves the folder (absolute, `..`). `pack import` and `updates --fetch` go through this; the zips `nr assemble`
+/// reads go through bsdtar, which refuses the same.
+pub(crate) fn unzip_checked(zip: &Path, into: &Path) -> Result<()> {
+    let mut z = zip::ZipArchive::new(std::fs::File::open(zip)?).with_context(|| format!("{} is not a zip", zip.display()))?;
+    for i in 0..z.len() {
+        let f = z.by_index_raw(i)?;
+        ensure!(!f.is_symlink(), "{} contains a symlink ({}); refusing", zip.display(), f.name());
+        ensure!(f.enclosed_name().is_some(), "{} contains {}, which points outside the folder; refusing", zip.display(), f.name());
+    }
+    z.extract(into).with_context(|| format!("unpack {}", zip.display()))?;
+    Ok(())
+}
+
 /// Copy a directory or .zip into the store as a new pack version and make it active.
 pub fn import(source: &Path, o: ImportOpts) -> Result<Pack> {
+    import_with(source, o, true)
+}
+
+/// [`import`], but with `activate` false the active version stays as it is (the new version becomes active only
+/// when the pack has none yet). One lock for the whole step, so no `sync` can see the new version in between.
+pub fn import_with(source: &Path, o: ImportOpts, activate: bool) -> Result<Pack> {
     let _l = crate::install::lock()?;
     ensure!(valid_id(&o.id), "pack id must be [A-Za-z0-9._-]");
     ensure!(valid_id(&o.version), "version must be [A-Za-z0-9._-]");
     let dest = paths::store_dir().join(&o.id).join(&o.version);
     ensure!(!dest.exists(), "{}@{} already in the store", o.id, o.version);
-    let staging = paths::store_dir().join(&o.id).join(format!(".{}.partial", o.version));
+    let id_dir = paths::store_dir().join(&o.id);
+    let staging = id_dir.join(format!(".{}.partial", o.version));
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging)?;
+    // a refused import leaves no empty store/<id>/ behind (remove_dir only removes an empty folder)
+    let discard = || {
+        let _ = std::fs::remove_dir_all(&staging);
+        let _ = std::fs::remove_dir(&id_dir);
+    };
     let r = (|| -> Result<()> {
         if source.is_dir() {
             for e in walkdir::WalkDir::new(source).min_depth(1) {
@@ -137,8 +163,7 @@ pub fn import(source: &Path, o: ImportOpts) -> Result<Pack> {
                 }
             }
         } else if source.extension().is_some_and(|x| x.eq_ignore_ascii_case("zip")) {
-            let mut z = zip::ZipArchive::new(std::fs::File::open(source)?)?;
-            z.extract(&staging)?; // zip crate rejects path traversal entries
+            unzip_checked(source, &staging)?;
         } else if source.is_file() {
             std::fs::copy(source, staging.join(source.file_name().unwrap()))?;
         } else {
@@ -147,7 +172,7 @@ pub fn import(source: &Path, o: ImportOpts) -> Result<Pack> {
         Ok(())
     })();
     if let Err(e) = r {
-        let _ = std::fs::remove_dir_all(&staging);
+        discard();
         return Err(e);
     }
     let built = (|| -> Result<Pack> {
@@ -188,16 +213,19 @@ pub fn import(source: &Path, o: ImportOpts) -> Result<Pack> {
     let pack = match built {
         Ok(p) => p,
         Err(e) => {
-            let _ = std::fs::remove_dir_all(&staging);
+            discard();
             return Err(e);
         }
     };
     if let Err(e) = std::fs::rename(&staging, &dest) {
-        let _ = std::fs::remove_dir_all(&staging);
+        discard();
         return Err(e.into());
     }
     log::line(format!("store: imported {}@{} (ABI {}, {} files) into {}", pack.id, pack.version, pack.abi, pack.files.len(), dest.display()));
-    activate_inner(&pack.id, &pack.version)?;
+    let has_active = registry()?.packs.contains_key(&pack.id);
+    if activate || !has_active {
+        activate_inner(&pack.id, &pack.version)?;
+    }
     Ok(pack)
 }
 

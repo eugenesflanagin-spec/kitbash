@@ -389,9 +389,13 @@ pub fn drop_nvidia_files(dir: &Path) -> Result<Vec<String>> {
 /// Build the game-folder layout in `out` (must not exist). Returns notes for the user.
 pub fn assemble(parts: &Parts, out: &Path) -> Result<Vec<String>> {
     ensure!(!out.exists(), "{} already exists", out.display());
+    let name = out
+        .file_name()
+        .with_context(|| format!("--out {} names no folder; give the new folder's path, e.g. ~/packs/nr-otter", out.display()))?;
     let mut notes = Vec::new();
-    let tmp = out.with_file_name(format!(".{}.unpack", out.file_name().unwrap().to_string_lossy()));
-    let _ = std::fs::remove_dir_all(&tmp);
+    // kitbash's own scratch folder beside the result; one that is already there is never touched
+    let tmp = out.with_file_name(format!(".{}.kitbash-unpack-{}", name.to_string_lossy(), std::process::id()));
+    ensure!(!tmp.exists(), "{} already exists (left by an interrupted run?); delete it and try again", tmp.display());
     let r = (|| -> Result<()> {
         let pkg = if parts.mochi.is_dir() {
             mochi_root(&parts.mochi)?
@@ -1323,7 +1327,8 @@ mod tests {
         let zip = d.path().join("rr.zip");
         let st = Command::new("bsdtar").arg("-a").arg("-cf").arg(&zip).arg("-C").arg(&rr).arg("OptiScaler").arg("openrr-amd").arg("openrr-amd.ini").status();
         if !st.is_ok_and(|s| s.success()) {
-            return; // bsdtar not installed
+            assert!(!crate::testutil::have_bsdtar("nrpack"), "bsdtar is installed but failed");
+            return;
         }
         let out = d.path().join("out");
         let parts = Parts { mochi: d.path().join("pkg"), openrr: Some(zip), models: Some(models), ..Default::default() };
@@ -1381,6 +1386,7 @@ mod tests {
         let zip = d.path().join("rr.zip");
         let st = Command::new("bsdtar").arg("-a").arg("-cf").arg(&zip).arg("-C").arg(&rr).arg("OptiScaler").arg("nvngx_dlssd.dll").status();
         if !st.is_ok_and(|s| s.success()) {
+            assert!(!crate::testutil::have_bsdtar("nrpack"), "bsdtar is installed but failed");
             return;
         }
         let out = d.path().join("out");
@@ -1460,6 +1466,9 @@ mod tests {
     /// A fake of Mochi's 0.1.x Linux package (renamed int4 levels, per-network delta folders).
     /// Zip the files `files` (relative path, contents) with bsdtar; None when bsdtar is not installed.
     fn zip_of(root: &Path, name: &str, files: &[(&str, &str)]) -> Option<PathBuf> {
+        if !crate::testutil::have_bsdtar(name) {
+            return None;
+        }
         let src = root.join(format!("{name}.src"));
         for (p, s) in files {
             let f = src.join(p);
@@ -1628,6 +1637,44 @@ mod tests {
         assert_eq!((i.rr, i.openrr.as_deref()), (Some(RrKind::OpenrrAsi), Some("unknown")));
     }
 
+    /// `nr assemble --mochi` with a hostile tar: a symlink, or a `../` name, is refused and nothing is left.
+    #[test]
+    fn assemble_refuses_hostile_mochi_tars() {
+        if !crate::testutil::have_bsdtar("assemble_refuses_hostile_mochi_tars") {
+            return;
+        }
+        let d = tempfile::tempdir().unwrap();
+        let pkg = fake_mochi_011(d.path());
+        std::os::unix::fs::symlink("/etc", pkg.join("etc-link")).unwrap();
+        let tgz = d.path().join("link.tar.gz");
+        assert!(Command::new("bsdtar").arg("-czf").arg(&tgz).arg("-C").arg(&pkg).arg(".").status().unwrap().success());
+        let out = d.path().join("o-link");
+        let e = assemble(&Parts { mochi: tgz, ..Default::default() }, &out).unwrap_err();
+        assert!(format!("{e:#}").contains("symlink"), "{e:#}");
+        assert!(!out.exists(), "nothing left behind");
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains("kitbash-unpack")).count(), 0);
+        std::fs::remove_file(pkg.join("etc-link")).unwrap();
+        let tgz = d.path().join("dotdot.tar.gz");
+        let st = Command::new("bsdtar").arg("-czf").arg(&tgz).args(["-P", "-s", ",^\\./README.txt$,../escaped.txt,"]).arg("-C").arg(&pkg).arg(".").status().unwrap();
+        assert!(st.success());
+        assert!(assemble(&Parts { mochi: tgz, ..Default::default() }, &d.path().join("o-dd")).is_err());
+        assert!(!d.path().join("escaped.txt").exists());
+    }
+
+    /// `--out` must name a new folder; a sibling `.<name>.unpack` folder (not kitbash's) is left alone.
+    #[test]
+    fn assemble_out_must_name_a_folder_and_leaves_siblings_alone() {
+        let d = tempfile::tempdir().unwrap();
+        let pkg = fake_mochi_011(d.path());
+        let e = assemble(&Parts { mochi: pkg.clone(), ..Default::default() }, &d.path().join("missing/..")).unwrap_err();
+        assert!(format!("{e:#}").contains("names no folder"), "{e:#}");
+        let sibling = d.path().join(".nr.unpack");
+        std::fs::create_dir_all(&sibling).unwrap();
+        std::fs::write(sibling.join("mine.txt"), "the user's").unwrap();
+        assemble(&Parts { mochi: pkg, ..Default::default() }, &d.path().join("nr")).unwrap();
+        assert_eq!(std::fs::read_to_string(sibling.join("mine.txt")).unwrap(), "the user's");
+    }
+
     #[test]
     fn assemble_refuses_a_newer_package_layout_and_two_rr_plugins() {
         let d = tempfile::tempdir().unwrap();
@@ -1769,7 +1816,8 @@ mod tests {
         std::fs::write(l.join("lang/fonts/Noto.ttf"), "f").unwrap();
         let zip = d.path().join("lang.zip");
         if !Command::new("bsdtar").arg("-a").arg("-cf").arg(&zip).arg("-C").arg(&l).arg("lang").status().is_ok_and(|s| s.success()) {
-            return; // bsdtar not installed
+            assert!(!crate::testutil::have_bsdtar("nrpack"), "bsdtar is installed but failed");
+            return;
         }
         let models = d.path().join("models");
         std::fs::create_dir_all(&models).unwrap();

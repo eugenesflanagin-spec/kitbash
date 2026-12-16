@@ -63,6 +63,15 @@ seen may still work; please report what doesn't as an issue on the project's Git
 - Install matches pack files to the game's files without regard to case, as Wine does. A game's own `Vulkan-1.dll`
   (or `NVNGX_DLSSD.DLL`) is now backed up and replaced by the pack's `vulkan-1.dll`, instead of a second copy being
   placed beside it; a pack's `plugins/` goes into the game's `Plugins/`. Uninstall restores the original names.
+- `verify-sig`, `dlss show`, the DLSS tab and `nr assemble --dlssd` no longer crash on a crafted DLL whose
+  certificate table points into its headers; it is reported as malformed.
+- `pack import` refuses a zip with a symlink, a `../` name or an absolute name before anything is written (as
+  `updates --fetch` and `nr assemble` already did), and a refused import leaves no empty `store/<id>/` folder.
+  `updates --fetch` removes what it had unpacked when it refuses an archive.
+- `nr assemble --out` with no folder name (`--out somewhere/..`) is an error instead of a crash, and assemble no
+  longer deletes a sibling folder named `.<out>.unpack`; it uses its own `.<out>.kitbash-unpack-<pid>` folder.
+- `nr assemble --import-as` without `--activate` no longer makes the new version active for a moment: the import and
+  the choice of active version happen under one lock, so a `sync` at the same time can't move games to it.
 - `sync` names the edited settings files it kept in `.kitbash/modified/` (CLI and GUI), and an old version's folder
   it left because something else wrote into it (for example `openrr-amd/` after a move to OtterRR). Before, it said
   only "updated".

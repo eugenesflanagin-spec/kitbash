@@ -822,7 +822,7 @@ fn main() -> Result<()> {
                 if let Some(v) = import_as {
                     let rr = nrpack::pack_info(&out).ok().and_then(|i| i.rr);
                     let was = store::registry()?.packs.get(nrpack::PACK_ID).map(|e| e.active.clone());
-                    let p = store::import(
+                    let p = store::import_with(
                         &out,
                         store::ImportOpts {
                             id: nrpack::PACK_ID.into(),
@@ -837,11 +837,11 @@ fn main() -> Result<()> {
                             ),
                             proxy: Some("OptiScaler.dll".into()),
                         },
+                        activate,
                     )?;
                     println!("Imported {}@{} ({} files).", p.id, p.version, p.files.len());
                     match (activate, was) {
                         (false, Some(w)) if w != p.version => {
-                            store::activate(&p.id, &w)?;
                             println!("The active version stays {}@{w}. Make this one active with: kitbash pack activate {} {}", p.id, p.id, p.version);
                         }
                         _ => println!("It is now the active version. Install with: kitbash install GAME {}", p.id),

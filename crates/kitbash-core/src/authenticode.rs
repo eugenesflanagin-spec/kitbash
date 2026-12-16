@@ -103,6 +103,8 @@ pub fn check_bytes(data: &[u8]) -> Result<SigStatus> {
         return Ok(SigStatus::Unsigned);
     }
     ensure!(cert_off + cert_len <= data.len() && cert_len > 8, "certificate table points outside the file");
+    // the signed digest covers everything up to the certificate table, which must come after the headers
+    ensure!(cert_off >= secdir + 8, "certificate table overlaps the PE headers (malformed file)");
     let blob = &data[cert_off + 8..cert_off + cert_len];
     let orgs = organizations(blob);
     let Some(spc) = find(blob, SPC_INDIRECT_DATA) else {
@@ -192,5 +194,24 @@ mod tests {
         assert!(matches!(check_bytes(&d).unwrap(), SigStatus::Intact { .. }));
         d[0x150] ^= 1;
         assert!(matches!(check_bytes(&d).unwrap(), SigStatus::Modified { .. }));
+    }
+
+    /// A crafted file whose certificate table starts inside the headers (before the security directory ends) is an
+    /// error, not a panic (`verify-sig`, `dlss show` and `nr assemble --dlssd` all read untrusted DLLs).
+    #[test]
+    fn certificate_table_inside_the_headers_is_an_error() {
+        let mut d = tiny_pe();
+        let secdir = 0x98 + 112 + 4 * 8;
+        let mut blob = SPC_INDIRECT_DATA.to_vec();
+        blob.extend_from_slice(DIGESTS[0].1);
+        blob.extend_from_slice(&[0x05, 0x00, 0x04, 0x20]);
+        blob.extend_from_slice(&[0u8; 32]);
+        let cert_off = 0x100; // before secdir + 8
+        assert!(cert_off < secdir + 8);
+        d[cert_off + 8..cert_off + 8 + blob.len()].copy_from_slice(&blob);
+        d[secdir..secdir + 4].copy_from_slice(&(cert_off as u32).to_le_bytes());
+        d[secdir + 4..secdir + 8].copy_from_slice(&((blob.len() + 8) as u32).to_le_bytes());
+        let e = check_bytes(&d).unwrap_err();
+        assert!(format!("{e:#}").contains("malformed"), "{e:#}");
     }
 }
