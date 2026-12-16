@@ -1277,7 +1277,7 @@ A real run with DLSSNR-AMD 0.1.1 and OtterRR 2.0.1, no models yet:
 $ kitbash nr assemble --mochi ~/kitbash-downloads/DLSSNR-AMD-Vulkan-Linux-0.1.1-alpha-hotfix-x86_64.tar.gz \
       --rr ~/kitbash-downloads/OtterRR-v2.0.1.zip --out ~/packs/nr-otter --import-as nr-otter
 - DLSSNR-AMD package layout 1 (compat.json)
-- left out of the pack: Streamlined_fetcher_windows.bat (downloads NVIDIA's Streamline DLLs; kitbash never fetches NVIDIA files)
+- left out of the pack: Streamlined_fetcher_windows.bat (NVIDIA files, or scripts that download NVIDIA's Streamline DLLs; kitbash never fetches NVIDIA files)
 - int4 levels: CC_SILVER_AARDWOLD_OPTIMIZED-balanced, CC_SILVER_AARDWOLD_OPTIMIZED-performance, CC_SILVER_AARDWOLD_OPTIMIZED-ultra, CC_SMALL_FP8_OPTIMIZED-ultra, int4
 - Mochi's package has no top-level LICENSE; the MIT notice is in its source archive
 - vulkan-1.dll (Mochi's forwarder to winevulkan) is in the pack; if the game ships its own vulkan-1.dll, kitbash backs it up and restores it on uninstall
@@ -1305,7 +1305,9 @@ It is now the active version. Install with: kitbash install GAME optiscaler-nr
   - It refuses NVIDIA runtime files inside downloaded archives, and a zip with two RR plugins.
   - It leaves out OptiScaler's `Streamlined_fetcher_windows.bat` (it downloads NVIDIA files).
   - It names unknown folders in the package, and never runs anything from the archives.
-- **Changes on disk:** DIR, and with `--import-as`, the store.
+- **Changes on disk:** DIR, and with `--import-as`, the store. While it works it unpacks into its own
+  `.DIR.kitbash-unpack-<number>` folder beside DIR and deletes it at the end. `--import-as` without `--activate`
+  leaves the active version as it was throughout.
 - **Undo:** delete DIR; `kitbash pack remove optiscaler-nr VERSION`.
 
 ### kitbash nr pack-info
