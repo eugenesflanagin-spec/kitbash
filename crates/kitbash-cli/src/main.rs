@@ -745,7 +745,9 @@ fn main() -> Result<()> {
                 }
             }
             NrCmd::Fetch { pre, keep } => {
-                let (av, errs) = updates::check_sources(&updates::raw_sources(pre));
+                let (srcs, warns) = updates::raw_sources_checked(pre);
+                let (av, mut errs) = updates::check_sources(&srcs);
+                errs.splice(0..0, warns);
                 for e in &errs {
                     eprintln!("could not check {e}");
                 }

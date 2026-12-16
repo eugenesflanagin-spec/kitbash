@@ -58,8 +58,11 @@ seen may still work; please report what doesn't as an issue on the project's Git
 ### Changed (check if you scripted against 0.2.0)
 
 - The download-only source `openrr-asi-package` is now `otterrr-package`: GitHub renamed the repository to
-  TheAutomatic/OtterRR, and v2.0.1's zip no longer ends in `-OptiScaler.zip`. A `sources.json` written by 0.2.0 is
-  updated when it is read; your own sources stay as they are.
+  TheAutomatic/OtterRR, and v2.0.1's zip no longer ends in `-OptiScaler.zip`. A `sources.json` written by an
+  older kitbash is updated once (the built-in OpenRR-ASI source is renamed, missing download-only sources are added),
+  saved, and marked in `sources.schema`; after that a source you remove stays removed. Your own sources are never
+  changed. A `sources.json` that does not parse is reported and nothing is checked, instead of silently using the
+  built-in list.
 - Release assets are picked so that checksum and signature side files (`*.zip.sha256`, `.asc`, `.sig`, …) are never
   the download, and a name that ends with the filter wins over one that only contains it.
 - `nr pack-info --json`: new fields `nr` (bool) and `rr` (`otterrr`, `openrr-asi`, `openrr` or null).

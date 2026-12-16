@@ -136,17 +136,22 @@ pub const OTTERRR_REPO: &str = "TheAutomatic/OtterRR";
 /// Download-only source of upstream OpenRR's plugin zip for the official OptiScaler.
 pub const OPENRR_PLUGIN_PACK: &str = "openrr-plugin-package";
 
-/// Bring a `sources.json` written by an older kitbash up to date:
+/// The `sources.json` layout this kitbash writes. Stored once in `sources.schema` next to `sources.json`; while it is
+/// missing (or older), [`load_sources_in`] runs [`migrate_sources`] one time and saves the result.
+pub const SOURCES_SCHEMA: u32 = 2;
+
+/// Bring a `sources.json` written by an older kitbash up to date. Runs once per file (see [`load_sources_in`]):
 ///
-/// * kitbash 0.2.0's `openrr-asi-package` (repo `TheAutomatic/OpenRR-ASI`, asset `-OptiScaler.zip`) becomes the
-///   OtterRR source: the repository was renamed and v2.0.1's zip no longer ends in `-OptiScaler.zip`.
+/// * kitbash 0.2.0's built-in `openrr-asi-package` (download-only, repo `TheAutomatic/OpenRR-ASI`) becomes the
+///   OtterRR source: the repository was renamed and v2.0.1's zip no longer ends in `-OptiScaler.zip`. A source of
+///   the user's own (another pack id, or not download-only) is left as it is.
 /// * Download-only sources added since (the OptiScaler nightlies, OtterRR, OpenRR's plugin) are added when missing.
 ///
 /// Everything else the user wrote is kept as it is.
 pub fn migrate_sources(mut v: Vec<Source>) -> Vec<Source> {
     for s in &mut v {
         let old_repo = s.repo.as_deref().is_some_and(|r| r.eq_ignore_ascii_case("TheAutomatic/OpenRR-ASI"));
-        if s.pack == "openrr-asi-package" || old_repo {
+        if s.pack == "openrr-asi-package" && s.raw && old_repo {
             s.pack = OTTERRR_PACK.into();
             s.repo = Some(OTTERRR_REPO.into());
             if s.asset.as_deref().is_none_or(|a| a.eq_ignore_ascii_case("-OptiScaler.zip")) {
@@ -164,14 +169,65 @@ pub fn migrate_sources(mut v: Vec<Source>) -> Vec<Source> {
     v
 }
 
+/// Read the sources from `dir/sources.json` (see [`sources`]); the second value holds warnings for the user.
+///
+/// * No file: the built-in sources. The schema marker is written, so a `sources.json` the user writes later is
+///   taken exactly as written.
+/// * A file that does not parse: no sources at all and a warning. Falling back to the built-in list would bring back
+///   download sources the user removed.
+/// * A file without the current schema marker (written by an older kitbash): [`migrate_sources`] runs once, the
+///   result is saved and the marker written. After that the file is read as it is, so a source the user removes
+///   stays removed.
+pub fn load_sources_in(dir: &Path) -> (Vec<Source>, Vec<String>) {
+    let file = dir.join("sources.json");
+    let marker = dir.join("sources.schema");
+    let schema = std::fs::read_to_string(&marker).ok().and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0);
+    let text = match std::fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if schema < SOURCES_SCHEMA {
+                let _ = std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&marker, format!("{SOURCES_SCHEMA}\n")));
+            }
+            return (default_sources(), Vec::new());
+        }
+        Err(e) => return (Vec::new(), vec![format!("{}: {e}; no sources are checked", file.display())]),
+    };
+    let v: Vec<Source> = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(e) => {
+            let w = format!("{}: not valid JSON ({e}); no sources are checked until it is fixed or deleted", file.display());
+            log::line(format!("updates: {w}"));
+            return (Vec::new(), vec![w]);
+        }
+    };
+    if schema >= SOURCES_SCHEMA {
+        return (v, Vec::new());
+    }
+    let m = migrate_sources(v.clone());
+    let saved = if m == v { Ok(()) } else { install::write_atomic(&file, serde_json::to_string_pretty(&m).unwrap_or_default().as_bytes()) };
+    match saved.and_then(|_| std::fs::write(&marker, format!("{SOURCES_SCHEMA}\n")).map_err(Into::into)) {
+        Ok(()) => {
+            log::line(format!("updates: {} brought up to date (once, schema {SOURCES_SCHEMA})", file.display()));
+            (m, Vec::new())
+        }
+        Err(e) => (m, vec![format!("{}: could not save the updated list: {e:#}", file.display())]),
+    }
+}
+
 /// The raw (download-only) sources, for `kitbash nr fetch`. With `pre`, prereleases count too
 /// (OtterRR and the old OpenRR-ASI publish some builds as prereleases).
 pub fn raw_sources(pre: bool) -> Vec<Source> {
-    let mut v: Vec<Source> = sources().into_iter().filter(|s| s.raw).collect();
+    raw_sources_checked(pre).0
+}
+
+/// [`raw_sources`] plus the warnings from reading `sources.json` (see [`load_sources_in`]).
+pub fn raw_sources_checked(pre: bool) -> (Vec<Source>, Vec<String>) {
+    let (all, warns) = load_sources_in(&paths::config_dir());
+    let mut v: Vec<Source> = all.into_iter().filter(|s| s.raw).collect();
     for s in &mut v {
         s.prerelease |= pre;
     }
-    v
+    (v, warns)
 }
 
 /// Checksum and signature side files a release publishes next to its archives (`OtterRR-v2.0.1.zip.sha256`).
@@ -252,21 +308,17 @@ fn parse_generic_url(url: &str) -> Option<(String, String, String, String)> {
     (it.next().is_none() && pid.chars().all(|c| c.is_ascii_digit())).then_some((pid, name, ver, file))
 }
 
-fn sources_path() -> PathBuf {
-    paths::config_dir().join("sources.json")
-}
-
-/// The pack sources: `<config>/sources.json` when there is one (brought up to date, see [`migrate_sources`]),
-/// otherwise [`default_sources`].
+/// The pack sources: `<config>/sources.json` when there is one (brought up to date once, see
+/// [`load_sources_in`]), otherwise [`default_sources`].
 pub fn sources() -> Vec<Source> {
-    match std::fs::read_to_string(sources_path()).ok().and_then(|t| serde_json::from_str(&t).ok()) {
-        Some(v) => migrate_sources(v),
-        None => default_sources(),
-    }
+    load_sources_in(&paths::config_dir()).0
 }
 
+/// Write `<config>/sources.json` and the schema marker (so it is read exactly as written).
 pub fn save_sources(s: &[Source]) -> Result<()> {
-    install::write_atomic(&sources_path(), serde_json::to_string_pretty(s)?.as_bytes())
+    let dir = paths::config_dir();
+    install::write_atomic(&dir.join("sources.json"), serde_json::to_string_pretty(s)?.as_bytes())?;
+    install::write_atomic(&dir.join("sources.schema"), format!("{SOURCES_SCHEMA}\n").as_bytes())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -521,7 +573,10 @@ fn check_one(s: &Source) -> Result<Option<Available>> {
 /// Check every source. Sources that fail (offline …) come back as errors
 /// next to the ones that worked.
 pub fn check() -> (Vec<Available>, Vec<String>) {
-    check_sources(&sources())
+    let (srcs, warns) = load_sources_in(&paths::config_dir());
+    let (ok, mut errs) = check_sources(&srcs);
+    errs.splice(0..0, warns);
+    (ok, errs)
 }
 
 /// Unpack an archive into a fresh dir; returns the dir to import (the single
@@ -821,6 +876,75 @@ mod tests {
         assert!(v.iter().any(|s| s.pack == "mine" && s.repo.as_deref() == Some("someone/thing")), "the user's own source stays");
         // a current list is left as it is
         assert_eq!(migrate_sources(default_sources()), default_sources());
+    }
+
+    /// Only kitbash 0.2.0's own download-only OpenRR-ASI source is renamed; a pack of the user's on the old repo
+    /// keeps its id, repo and filter.
+    #[test]
+    fn migration_renames_only_the_builtin_openrr_asi_source() {
+        let mine: Vec<Source> = serde_json::from_str(
+            r#"[{"pack":"my-rr","kind":"github","repo":"TheAutomatic/OpenRR-ASI","asset":"-OptiScaler.zip"},
+                {"pack":"openrr-asi-package","kind":"github","repo":"TheAutomatic/OpenRR-ASI","asset":"-OptiScaler.zip"}]"#,
+        )
+        .unwrap();
+        let v = migrate_sources(mine.clone());
+        assert_eq!(&v[..2], &mine[..], "non-raw sources on the old repo are the user's own");
+        assert_eq!(v.iter().filter(|s| s.pack == OTTERRR_PACK).count(), 1, "the built-in OtterRR source is added once");
+    }
+
+    fn write_sources(dir: &Path, json: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("sources.json"), json).unwrap();
+    }
+
+    /// The migration runs once: a download source the user removes afterwards is not added back.
+    #[test]
+    fn migration_runs_once_and_removed_sources_stay_removed() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        write_sources(dir, r#"[{"pack":"openrr-asi-package","kind":"github","repo":"TheAutomatic/OpenRR-ASI","asset":"-OptiScaler.zip","raw":true}]"#);
+        let (v, w) = load_sources_in(dir);
+        assert!(w.is_empty(), "{w:?}");
+        assert!(v.iter().any(|s| s.pack == OTTERRR_PACK) && v.iter().any(|s| s.pack == OPENRR_PLUGIN_PACK));
+        assert_eq!(std::fs::read_to_string(dir.join("sources.schema")).unwrap().trim(), SOURCES_SCHEMA.to_string());
+        let saved: Vec<Source> = serde_json::from_str(&std::fs::read_to_string(dir.join("sources.json")).unwrap()).unwrap();
+        assert_eq!(saved, v, "the migrated list was saved");
+        // the user removes OtterRR (PolyForm Noncommercial) and OpenRR's plugin
+        let kept: Vec<Source> = v.into_iter().filter(|s| s.pack != OTTERRR_PACK && s.pack != OPENRR_PLUGIN_PACK).collect();
+        write_sources(dir, &serde_json::to_string(&kept).unwrap());
+        let (again, w) = load_sources_in(dir);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(again, kept, "removed sources stay removed");
+        assert!(!again.iter().any(|s| s.pack == OTTERRR_PACK));
+    }
+
+    /// No sources.json yet: the built-in list, and a file the user writes later is read exactly as written.
+    #[test]
+    fn fresh_config_reads_a_later_sources_json_as_written() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("config");
+        let (v, w) = load_sources_in(&dir);
+        assert_eq!((v, w), (default_sources(), Vec::new()));
+        assert!(dir.join("sources.schema").is_file());
+        let only = r#"[{"pack":"optiscaler","kind":"goverlay","channel":"edge","loader":"OptiScaler.dll"}]"#;
+        write_sources(&dir, only);
+        let (v, _) = load_sources_in(&dir);
+        assert_eq!(v.len(), 1, "no download-only source added to the user's own file");
+    }
+
+    /// A typo in sources.json is reported, and nothing is checked or downloaded (the built-in list would bring back
+    /// sources the user removed). The file is not touched.
+    #[test]
+    fn malformed_sources_json_warns_and_checks_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let bad = r#"[{"pack":"optiscaler","kind":"goverlay",}]"#;
+        write_sources(d.path(), bad);
+        let (v, w) = load_sources_in(d.path());
+        assert!(v.is_empty());
+        assert_eq!(w.len(), 1);
+        assert!(w[0].contains("sources.json: not valid JSON"), "{w:?}");
+        assert_eq!(std::fs::read_to_string(d.path().join("sources.json")).unwrap(), bad, "the file is left alone");
+        assert!(!d.path().join("sources.schema").exists(), "no marker until the file is read once");
     }
 
     #[test]
